@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Movie Match</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<style>
+:root{--bg:#0f1115;--card:#1a1d24;--fg:#f2f3f5;--mute:#9aa0ab;--yes:#2ecc71;--no:#ff4d5e;--acc:#ff5864}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.screen{display:none;min-height:100%;padding:20px;max-width:560px;margin:0 auto}
+.screen.active{display:block}
+h1{margin:6px 0 4px;font-size:28px}
+.sub{color:var(--mute);margin:0 0 18px}
+label{display:block;margin:16px 0 6px;font-size:13px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+input[type=text],input[type=number],input:not([type]){width:100%;padding:12px;border-radius:10px;border:1px solid #2c313b;background:var(--card);color:var(--fg);font-size:16px}
+input[type=range]{width:100%}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips span,.chip{padding:8px 12px;border-radius:999px;border:1px solid #2c313b;background:var(--card);cursor:pointer;font-size:14px;user-select:none;color:var(--fg)}
+.chips span.on{background:var(--acc);border-color:var(--acc)}
+.row{display:flex;gap:12px}.row>div{flex:1}
+button.primary{width:100%;margin-top:22px;padding:15px;border:0;border-radius:12px;background:var(--acc);color:#fff;font-size:17px;font-weight:700;cursor:pointer}
+button.primary:disabled{opacity:.4}
+.msg{color:var(--mute);margin-top:12px;min-height:20px;font-size:14px}
+.msg.err{color:var(--no)}
+#lobby{text-align:center}
+#qr{background:#fff;padding:14px;border-radius:14px;display:inline-block;margin:14px 0}
+#qr svg{display:block;width:240px;height:240px}
+#link{text-align:center;font-size:13px}
+#swipe{padding:12px;display:none;flex-direction:column;height:100dvh}
+#swipe.active{display:flex}
+.top{display:flex;justify-content:space-between;align-items:center;padding:4px 4px 10px;font-weight:700}
+#stack{position:relative;flex:1;min-height:0}
+.card{position:absolute;inset:0;border-radius:20px;overflow:hidden;background:var(--card) center/cover no-repeat;box-shadow:0 10px 30px #0008;touch-action:none;transition:transform .25s ease;will-change:transform;user-select:none}
+.card.back{transform:scale(.95);filter:brightness(.7)}
+.card .info{position:absolute;left:0;right:0;bottom:0;padding:60px 18px 18px;background:linear-gradient(transparent,#000d 55%)}
+.card h2{margin:0 0 4px;font-size:24px}
+.card .meta{color:#ddd;font-size:14px;margin-bottom:6px}
+.card p{margin:0;font-size:14px;color:#ddd;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.stamp{position:absolute;top:28px;padding:4px 14px;border:4px solid;border-radius:8px;font-size:34px;font-weight:900;opacity:0;transform:rotate(-14deg)}
+.stamp.like{left:20px;color:var(--yes)}
+.stamp.nope{right:20px;color:var(--no);transform:rotate(14deg)}
+.btns{display:flex;justify-content:center;gap:34px;padding:14px 0 6px}
+.btns button{width:68px;height:68px;border-radius:50%;border:2px solid;background:var(--card);font-size:30px;cursor:pointer}
+#no{color:var(--no);border-color:var(--no)}#yes{color:var(--yes);border-color:var(--yes)}
+.empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--mute);padding:30px}
+.overlay{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;padding:20px;z-index:10;overflow:auto}
+.overlay.on{display:flex}
+.box{background:var(--card);border-radius:20px;padding:20px;max-width:420px;width:100%;text-align:center}
+.box img{width:60%;border-radius:12px}
+.box h3{font-size:30px;margin:0 0 10px;color:var(--yes)}
+.mrow{display:flex;gap:12px;align-items:center;text-align:left;margin:10px 0}
+.mrow img{width:46px;border-radius:6px}
+</style>
+</head>
+<body>
+
+<div id="setup" class="screen active">
+  <h1>Movie Match</h1>
+  <p class="sub">Build a deck. Everyone swipes. First movie everyone likes wins.</p>
+
+  <label>TMDB API key (free at themoviedb.org/settings/api)</label>
+  <input id="key" placeholder="v3 API key" autocomplete="off">
+
+  <label>Region (2 letter code)</label>
+  <input id="region" value="US" maxlength="2">
+
+  <label>Streaming services</label>
+  <div id="services" class="chips"></div>
+
+  <label>Genres (any of)</label>
+  <div id="genres" class="chips"></div>
+
+  <label>Keywords (comma separated, any of)</label>
+  <input id="kw" placeholder="heist, time travel">
+
+  <label>Actors (comma separated, any of)</label>
+  <input id="actors" placeholder="Keanu Reeves, Zendaya">
+
+  <div class="row">
+    <div><label>Min rating <span id="rv">6</span></label><input type="range" id="rating" min="0" max="9" step="0.5" value="6"></div>
+    <div><label>Released since</label><input type="number" id="year" value="1990"></div>
+  </div>
+
+  <button id="go" class="primary">Create room</button>
+  <div id="msg" class="msg"></div>
+</div>
+
+<div id="lobby" class="screen">
+  <h1 id="lobbyTitle">Scan to join</h1>
+  <div id="hostBox">
+    <div id="qr"></div>
+    <input id="link" readonly>
+  </div>
+  <p id="players" class="sub"></p>
+  <button id="start" class="primary" disabled>Start swiping</button>
+  <div id="lobbyMsg" class="msg"></div>
+</div>
+
+<div id="swipe" class="screen">
+  <div class="top"><span>Movie Match</span><button id="mbtn" class="chip">♥ 0</button></div>
+  <div id="stack"></div>
+  <div class="btns"><button id="no">✕</button><button id="yes">♥</button></div>
+</div>
+
+<div id="overlay" class="overlay"></div>
+
+<script>
+const IMG = 'https://image.tmdb.org/t/p/w500';
+const API = 'https://api.themoviedb.org/3';
+const SERVICES = [[8,'Netflix'],[9,'Prime Video'],[337,'Disney+'],[1899,'Max'],[15,'Hulu'],[350,'Apple TV+'],[531,'Paramount+'],[386,'Peacock'],[73,'Tubi']];
+const GENRES = [[28,'Action'],[12,'Adventure'],[16,'Animation'],[35,'Comedy'],[80,'Crime'],[99,'Documentary'],[18,'Drama'],[10751,'Family'],[14,'Fantasy'],[36,'History'],[27,'Horror'],[10402,'Music'],[9648,'Mystery'],[10749,'Romance'],[878,'Sci-Fi'],[53,'Thriller'],[10752,'War'],[37,'Western']];
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const show = id => document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
+const rand = () => Math.random().toString(36).slice(2, 8);
+
+let peer, conns = [], hostConn = null, isHost = false, started = false;
+let deck = [], idx = 0, matches = [];
+const likes = {};      // host only: movieId -> Set of player ids
+const matched = new Set();
+
+/* ---------- setup UI ---------- */
+function chips(id, list) {
+  const el = $(id);
+  list.forEach(([v, name]) => {
+    const s = document.createElement('span');
+    s.textContent = name; s.dataset.id = v;
+    s.onclick = () => s.classList.toggle('on');
+    el.appendChild(s);
+  });
+}
+const picked = id => [...$(id).querySelectorAll('.on')].map(s => s.dataset.id);
+chips('services', SERVICES); chips('genres', GENRES);
+$('rating').oninput = e => $('rv').textContent = e.target.value;
+$('key').value = localStorage.getItem('tmdbkey') || '';
+const setMsg = (t, err) => { $('msg').textContent = t; $('msg').className = 'msg' + (err ? ' err' : ''); };
+
+/* ---------- TMDB ---------- */
+async function tm(path, params = {}) {
+  const q = new URLSearchParams({ api_key: $('key').value.trim(), language: 'en-US', ...params });
+  const r = await fetch(`${API}${path}?${q}`);
+  if (!r.ok) throw new Error(r.status === 401 ? 'TMDB rejected the API key.' : 'TMDB error ' + r.status);
+  return r.json();
+}
+const terms = id => $(id).value.split(',').map(s => s.trim()).filter(Boolean);
+
+async function buildDeck() {
+  const missed = [];
+  const resolve = async (list, path) => (await Promise.all(list.map(async t => {
+    const res = (await tm(path, { query: t })).results;
+    if (!res.length) { missed.push(t); return null; }
+    return res[0].id;
+  }))).filter(Boolean);
+
+  const kwIds = await resolve(terms('kw'), '/search/keyword');
+  const castIds = await resolve(terms('actors'), '/search/person');
+  if (missed.length) setMsg('No match found for: ' + missed.join(', '));
+
+  const p = {
+    sort_by: 'popularity.desc', include_adult: 'false', 'vote_count.gte': '150',
+    'vote_average.gte': $('rating').value,
+    'primary_release_date.gte': ($('year').value || 1900) + '-01-01'
+  };
+  const svc = picked('services');
+  if (svc.length) {
+    p.with_watch_providers = svc.join('|');
+    p.watch_region = $('region').value.trim().toUpperCase() || 'US';
+    p.with_watch_monetization_types = 'flatrate';
+  }
+  const g = picked('genres'); if (g.length) p.with_genres = g.join('|');
+  if (kwIds.length) p.with_keywords = kwIds.join('|');
+  if (castIds.length) p.with_cast = castIds.join('|');
+
+  const pages = await Promise.all([1, 2, 3, 4].map(n => tm('/discover/movie', { ...p, page: n }).catch(() => ({ results: [] }))));
+  const seen = new Set();
+  const out = [];
+  pages.flatMap(x => x.results).forEach(m => {
+    if (!m.poster_path || seen.has(m.id)) return;
+    seen.add(m.id);
+    out.push({ id: m.id, title: m.title, year: (m.release_date || '').slice(0, 4), rating: m.vote_average.toFixed(1), overview: m.overview, poster: IMG + m.poster_path });
+  });
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [out[i], out[j]] = [out[j], out[i]]; }
+  return out.slice(0, 80);
+}
+
+/* ---------- host ---------- */
+$('go').onclick = async () => {
+  if (!$('key').value.trim()) return setMsg('TMDB API key required.', true);
+  localStorage.setItem('tmdbkey', $('key').value.trim());
+  $('go').disabled = true; setMsg('Building deck...');
+  try {
+    deck = await buildDeck();
+    if (!deck.length) { setMsg('Zero movies matched. Loosen the filters.', true); $('go').disabled = false; return; }
+  } catch (e) { setMsg(e.message, true); $('go').disabled = false; return; }
+
+  isHost = true;
+  peer = new Peer('mm-' + rand());
+  peer.on('error', e => { setMsg('Connection error: ' + e.type, true); $('go').disabled = false; });
+  peer.on('open', id => {
+    const url = location.href.split('#')[0] + '#' + id;
+    const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+    $('qr').innerHTML = qr.createSvgTag({ cellSize: 6, margin: 0, scalable: true });
+    $('link').value = url;
+    $('lobbyTitle').textContent = `${deck.length} movies loaded. Scan to join`;
+    show('lobby'); updatePlayers();
+  });
+  peer.on('connection', c => {
+    c.on('open', () => { conns.push(c); updatePlayers(); if (started) c.send({ t: 'deck', deck }); });
+    c.on('data', d => { if (d.t === 'swipe') handleLike(c.peer, d.id, d.like); });
+    c.on('close', () => { conns = conns.filter(x => x !== c); updatePlayers(); });
+  });
+};
+
+function updatePlayers() {
+  const n = 1 + conns.length;
+  $('players').textContent = `${n} player${n > 1 ? 's' : ''} connected`;
+  $('start').disabled = n < 2 || started;
+  $('start').textContent = n < 2 ? 'Waiting for a second player' : 'Start swiping';
+}
+$('start').onclick = () => { started = true; conns.forEach(c => c.send({ t: 'deck', deck })); begin(); };
+
+function handleLike(pid, id, like) {
+  if (!like) return;
+  (likes[id] ??= new Set()).add(pid);
+  const total = 1 + conns.length;
+  if (total >= 2 && likes[id].size >= total && !matched.has(id)) {
+    matched.add(id);
+    const m = deck.find(x => x.id === id);
+    conns.forEach(c => c.send({ t: 'match', m }));
+    onMatch(m);
+  }
+}
+
+/* ---------- guest ---------- */
+if (location.hash.length > 1) {
+  show('lobby'); isHost = false;
+  $('lobbyTitle').textContent = 'Joining...';
+  $('hostBox').style.display = 'none'; $('start').style.display = 'none';
+  peer = new Peer();
+  peer.on('error', e => $('lobbyMsg').textContent = e.type === 'peer-unavailable' ? 'Room not found. The host must keep the page open.' : 'Connection error: ' + e.type);
+  peer.on('open', () => {
+    hostConn = peer.connect(location.hash.slice(1), { reliable: true });
+    hostConn.on('open', () => { $('lobbyTitle').textContent = 'Connected'; $('players').textContent = 'Waiting for the host to start.'; });
+    hostConn.on('data', d => {
+      if (d.t === 'deck') { deck = d.deck; begin(); }
+      if (d.t === 'match') onMatch(d.m);
+    });
+    hostConn.on('close', () => { show('lobby'); $('lobbyTitle').textContent = 'Host disconnected'; });
+  });
+}
+
+/* ---------- swiping ---------- */
+function begin() { idx = 0; show('swipe'); renderStack(); }
+
+function cardEl(m, top) {
+  const c = document.createElement('div');
+  c.className = 'card' + (top ? '' : ' back');
+  c.style.backgroundImage = `url(${m.poster})`;
+  c.innerHTML = `<div class="stamp like">LIKE</div><div class="stamp nope">NOPE</div>
+    <div class="info"><h2>${esc(m.title)}</h2><div class="meta">${esc(m.year)} · ★ ${esc(m.rating)}</div><p>${esc(m.overview)}</p></div>`;
+  return c;
+}
+
+function renderStack() {
+  const st = $('stack'); st.innerHTML = '';
+  if (idx >= deck.length) { st.innerHTML = '<div class="empty">Deck exhausted. Reload with new filters to go again.</div>'; return; }
+  if (deck[idx + 1]) st.appendChild(cardEl(deck[idx + 1], false));
+  const top = cardEl(deck[idx], true);
+  st.appendChild(top); attach(top);
+}
+
+function attach(card) {
+  let sx = 0, dx = 0, drag = false;
+  const like = card.querySelector('.like'), nope = card.querySelector('.nope');
+  card.onpointerdown = e => { drag = true; sx = e.clientX; card.setPointerCapture(e.pointerId); card.style.transition = 'none'; };
+  card.onpointermove = e => {
+    if (!drag) return;
+    dx = e.clientX - sx;
+    card.style.transform = `translateX(${dx}px) rotate(${dx / 18}deg)`;
+    like.style.opacity = Math.max(0, dx / 100); nope.style.opacity = Math.max(0, -dx / 100);
+  };
+  card.onpointerup = () => {
+    drag = false; card.style.transition = '';
+    if (dx > 110) swipe(true); else if (dx < -110) swipe(false);
+    else { card.style.transform = ''; like.style.opacity = nope.style.opacity = 0; }
+    dx = 0;
+  };
+}
+
+function swipe(like) {
+  const card = $('stack').querySelector('.card:not(.back)');
+  if (!card || idx >= deck.length) return;
+  const m = deck[idx++];
+  card.style.transition = 'transform .25s ease';
+  card.style.transform = `translateX(${like ? 160 : -160}%) rotate(${like ? 25 : -25}deg)`;
+  if (isHost) handleLike('host', m.id, like);
+  else hostConn.send({ t: 'swipe', id: m.id, like });
+  setTimeout(renderStack, 230);
+}
+$('yes').onclick = () => swipe(true);
+$('no').onclick = () => swipe(false);
+addEventListener('keydown', e => { if (!$('swipe').classList.contains('active')) return; if (e.key === 'ArrowRight') swipe(true); if (e.key === 'ArrowLeft') swipe(false); });
+
+/* ---------- matches ---------- */
+function onMatch(m) {
+  matches.unshift(m);
+  $('mbtn').textContent = '♥ ' + matches.length;
+  $('overlay').innerHTML = `<div class="box"><h3>IT'S A MATCH</h3><img src="${esc(m.poster)}"><h2>${esc(m.title)}</h2>
+    <p class="sub">${esc(m.year)} · ★ ${esc(m.rating)}</p><button class="primary" id="keep">Keep swiping</button></div>`;
+  $('overlay').classList.add('on');
+  $('keep').onclick = () => $('overlay').classList.remove('on');
+  if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+}
+$('mbtn').onclick = () => {
+  $('overlay').innerHTML = `<div class="box"><h3>Matches</h3>${matches.map(m => `<div class="mrow"><img src="${esc(m.poster)}"><div><b>${esc(m.title)}</b><br><span class="sub">${esc(m.year)}</span></div></div>`).join('') || '<p class="sub">None yet.</p>'}<button class="primary" id="keep">Close</button></div>`;
+  $('overlay').classList.add('on');
+  $('keep').onclick = () => $('overlay').classList.remove('on');
+};
+</script>
+</body>
+</html>
