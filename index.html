@@ -136,7 +136,7 @@ function chips(id, list) {
 const picked = id => [...$(id).querySelectorAll('.on')].map(s => s.dataset.id);
 chips('services', SERVICES); chips('genres', GENRES);
 $('rating').oninput = e => $('rv').textContent = e.target.value;
-$('key').value = localStorage.getItem('tmdbkey') || '';
+$('key').value = localStorage.getItem('tmdbkey') || 'c729fdf1cdb1704662034d0ab1a3a749';
 const setMsg = (t, err) => { $('msg').textContent = t; $('msg').className = 'msg' + (err ? ' err' : ''); };
 
 /* ---------- TMDB ---------- */
