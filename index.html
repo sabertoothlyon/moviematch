@@ -66,6 +66,8 @@ button.primary:disabled{opacity:.4}
 #no{color:var(--no);border-color:var(--no)}#yes{color:var(--yes);border-color:var(--yes)}
 .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--mute);padding:30px}
 
+#net{position:fixed;top:0;left:0;right:0;background:var(--warn);color:#000;text-align:center;padding:6px;font-weight:700;font-size:14px;display:none;z-index:20}
+
 /* overlay */
 .overlay{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;padding:20px;z-index:10;overflow:auto}
 .overlay.on{display:flex}
@@ -214,6 +216,7 @@ button.primary:disabled{opacity:.4}
   <div id="dstrip" class="dstrip"></div>
 </div>
 
+<div id="net">Connection lost. Reconnecting...</div>
 <div id="overlay" class="overlay"></div>
 
 <script>
@@ -365,10 +368,14 @@ function provHtml(m) {
 }
 
 /* ---------- host ---------- */
-const players = () => [
-  ...(hostPlays ? [{ id: 'host', name: 'Host', n: idx }] : []),
-  ...conns.map((c, i) => ({ id: c.peer, name: c.pname || 'Player ' + (i + 1), n: c.n || 0 }))
+const prog = {};        // host only: player id -> cards swiped, survives reconnects
+const AWAY_MS = 15000;  // no heartbeat for this long counts as away
+const allPlayers = () => [
+  ...(hostPlays ? [{ id: 'host', name: 'Host', n: idx, away: false }] : []),
+  ...conns.map((c, i) => ({ id: c.pid || c.peer, name: c.pname || 'Player ' + (i + 1), n: c.n || 0, away: Date.now() - (c.seen || 0) > AWAY_MS }))
 ];
+const players = () => allPlayers().filter(p => !p.away);
+const sendDeck = c => c.open && c.send({ t: 'deck', deck, resume: prog[c.pid] || 0, matches });
 
 $('go').onclick = async () => {
   const key = $('key').value.trim();
@@ -395,15 +402,28 @@ $('go').onclick = async () => {
     show('lobby'); updatePlayers();
   });
   peer.on('connection', c => {
-    c.on('open', () => { conns.push(c); updatePlayers(); if (started) c.send({ t: 'deck', deck }); });
+    c.on('open', () => { c.seen = Date.now(); c.pid = c.peer; conns.push(c); updatePlayers(); });
     c.on('data', d => {
-      if (d.t === 'hello') { c.pname = String(d.name || '').slice(0, 16); }
-      if (d.t === 'swipe') { c.n = d.n; handleLike(c.peer, d.id, d.like); }
-      if (d.t === 'undo') { c.n = d.n; likes[d.id]?.delete(c.peer); }
+      c.seen = Date.now();
+      if (d.t === 'hello') {
+        c.pname = String(d.name || '').slice(0, 16);
+        if (!c.helloed) {
+          c.helloed = true;
+          const pid = String(d.pid || c.peer).slice(0, 40);
+          // same phone reconnecting: drop the stale connection and keep its likes and progress
+          conns.filter(x => x !== c && x.pid === pid).forEach(x => { conns = conns.filter(y => y !== x); try { x.close(); } catch (e) {} });
+          c.pid = pid; c.n = prog[pid] || 0;
+          if (started) sendDeck(c);
+          updatePlayers();
+        }
+      }
+      if (d.t === 'swipe') { c.n = prog[c.pid] = d.n; handleLike(c.pid, d.id, d.like); }
+      if (d.t === 'undo') { c.n = prog[c.pid] = d.n; likes[d.id]?.delete(c.pid); }
       renderRoster();
     });
     c.on('close', () => { conns = conns.filter(x => x !== c); updatePlayers(); });
   });
+  setInterval(() => { updatePlayers(); checkAll(); }, 3000);
 };
 
 function updatePlayers() {
@@ -413,44 +433,87 @@ function updatePlayers() {
   $('start').textContent = n < 2 ? 'Waiting for a second player' : 'Start swiping';
   renderRoster();
 }
-$('start').onclick = () => { started = true; conns.forEach(c => c.send({ t: 'deck', deck })); begin(); };
+$('start').onclick = () => { started = true; conns.forEach(sendDeck); begin(); };
 
 function handleLike(pid, id, like) {
   if (!like) return;
   (likes[id] ??= new Set()).add(pid);
-  const total = players().length;
-  if (total >= 2 && likes[id].size >= total && !matched.has(id)) {
-    matched.add(id);
-    const m = deck.find(x => x.id === id);
-    conns.forEach(c => c.send({ t: 'match', m }));
-    onMatch(m);
-  }
+  tryMatch(id);
 }
+// a match needs every player who is currently here to have liked it; stale likes from gone players are ignored
+function tryMatch(id) {
+  const ps = players();
+  if (ps.length < 2 || matched.has(id) || !likes[id] || !ps.every(p => likes[id].has(p.id))) return;
+  const m = deck.find(x => x.id === id);
+  if (!m) return;
+  matched.add(id);
+  conns.forEach(c => c.open && c.send({ t: 'match', m }));
+  onMatch(m);
+}
+const checkAll = () => Object.keys(likes).forEach(k => tryMatch(Number(k)));
 
 /* ---------- guest ---------- */
-if (location.hash.length > 1) {
-  show('lobby'); isHost = false;
+if (location.hash.length > 1) joinRoom(location.hash.slice(1));
+
+function joinRoom(hostId) {
+  isHost = false;
+  show('lobby');
   $('lobbyTitle').textContent = 'Joining...';
   $('hostBox').style.display = 'none'; $('start').style.display = 'none'; $('nameBox').style.display = 'block';
   $('pname').value = localStorage.getItem('mmname') || '';
-  const hello = () => { localStorage.setItem('mmname', $('pname').value); if (hostConn && hostConn.open) hostConn.send({ t: 'hello', name: $('pname').value.trim() }); };
+  // stable id so the host recognizes this phone after a dropped connection
+  let pid = '';
+  try { pid = sessionStorage.getItem('mmpid') || ''; if (!pid) sessionStorage.setItem('mmpid', pid = 'p' + rand() + rand()); } catch (e) { pid = 'p' + rand() + rand(); }
+  const hello = () => { localStorage.setItem('mmname', $('pname').value); if (hostConn && hostConn.open) hostConn.send({ t: 'hello', name: $('pname').value.trim(), pid }); };
   $('pname').oninput = hello;
-  peer = new Peer();
-  peer.on('error', e => $('lobbyMsg').textContent = e.type === 'peer-unavailable' ? 'Room not found. The host must keep the page open.' : 'Connection error: ' + e.type);
-  peer.on('open', () => {
-    hostConn = peer.connect(location.hash.slice(1), { reliable: true });
-    hostConn.on('open', () => { $('lobbyTitle').textContent = 'Connected'; $('players').textContent = 'Waiting for the host to start.'; hello(); });
-    hostConn.on('data', d => {
-      if (d.t === 'deck') { deck = d.deck; begin(); }
+
+  let retry;
+  const net = on => $('net').style.display = on ? 'block' : 'none';
+  const scheduleRetry = () => { clearTimeout(retry); retry = setTimeout(connectHost, 2500); };
+
+  function connectHost() {
+    if (hostConn && hostConn.open) return;
+    if (!peer || peer.destroyed) return startPeer();
+    if (peer.disconnected) peer.reconnect();
+    try { hostConn && hostConn.close(); } catch (e) {}
+    const c = hostConn = peer.connect(hostId, { reliable: true });
+    c.on('open', () => {
+      net(false); $('lobbyMsg').textContent = '';
+      $('lobbyTitle').textContent = 'Connected'; $('players').textContent = 'Waiting for the host to start.';
+      hello();
+    });
+    c.on('data', d => {
+      if (d.t === 'deck') {
+        deck = d.deck; matches = d.matches || [];
+        $('mbtn').textContent = '♥ ' + matches.length;
+        begin(d.resume || 0);
+      }
       if (d.t === 'match') onMatch(d.m);
     });
-    hostConn.on('close', () => { show('lobby'); $('lobbyTitle').textContent = 'Host disconnected'; });
-  });
+    c.on('close', () => { if (hostConn === c) { net(true); scheduleRetry(); } });
+    scheduleRetry();   // watchdog: tries again if this attempt never opens
+  }
+
+  function startPeer() {
+    peer = new Peer();
+    peer.on('open', connectHost);
+    peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+    peer.on('close', () => { net(true); setTimeout(startPeer, 2500); });
+    peer.on('error', e => {
+      $('lobbyMsg').textContent = e.type === 'peer-unavailable' ? 'Room not found. The host must keep the page open.' : 'Connection error: ' + e.type;
+      net(true); scheduleRetry();
+    });
+  }
+
+  setInterval(() => { if (hostConn && hostConn.open) hostConn.send({ t: 'ping', n: idx }); }, 4000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) connectHost(); });
+  addEventListener('online', connectHost);
+  startPeer();
 }
 
 /* ---------- swiping ---------- */
-function begin() {
-  idx = 0;
+function begin(resume = 0) {
+  idx = resume;
   $('sbtn').style.display = isHost ? '' : 'none';
   if (isHost && !hostPlays) { show('display'); renderDisplay(); }
   else { show('swipe'); renderStack(); }
@@ -550,10 +613,10 @@ $('mbtn').onclick = () => {
 /* ---------- projector display (host only) ---------- */
 function renderRoster() {
   if (!isHost) return;
-  const html = players().map(p => {
+  const html = allPlayers().map(p => {
     const liked = Object.values(likes).filter(s => s.has(p.id)).length;
     const pct = deck.length ? Math.min(100, p.n / deck.length * 100) : 0;
-    return `<div class="pl"><b>${esc(p.name)}</b><span>${liked} liked</span><div class="bar"><i style="width:${pct}%"></i></div></div>`;
+    return `<div class="pl" style="opacity:${p.away ? .4 : 1}"><b>${esc(p.name)}</b><span>${p.away ? 'away · ' : ''}${liked} liked</span><div class="bar"><i style="width:${pct}%"></i></div></div>`;
   }).join('');
   $('roster').innerHTML = html || '<p class="sub">No players yet</p>';
 }
