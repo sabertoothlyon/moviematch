@@ -18,6 +18,7 @@ h1{margin:6px 0 4px;font-size:28px}
 label{display:block;margin:14px 0 6px;font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
 input[type=text],input[type=number],input:not([type]){width:100%;padding:11px;border-radius:10px;border:1px solid #2c313b;background:var(--card);color:var(--fg);font-size:16px}
 input[type=range]{width:100%}
+input[type=file]{width:100%;color:var(--mute);font-size:14px}
 .chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:6px}
 .chips span,.chip{padding:7px 11px;border-radius:999px;border:1px solid #2c313b;background:var(--card);cursor:pointer;font-size:14px;user-select:none;color:var(--fg)}
 .chips span.on{background:var(--acc);border-color:var(--acc)}
@@ -109,7 +110,7 @@ button.primary:disabled{opacity:.4}
   #setup{max-width:1200px}
   .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;align-items:start}
   .sec{margin-bottom:0}
-  .sec summary{pointer-events:none}
+  .grid .sec summary{pointer-events:none}
   .chips span,.chip{font-size:13px;padding:6px 10px}
   #setup .sticky{max-width:420px;margin:0 auto}
 }
@@ -167,6 +168,17 @@ button.primary:disabled{opacity:.4}
       <div id="castSel" class="chips"></div>
     </details>
   </div>
+
+  <details class="sec">
+    <summary>Letterboxd <small id="c_lb"></small></summary>
+    <p class="sub" style="margin-top:8px">On Letterboxd: Settings, Import &amp; Export, Export your data. Unzip it and use watchlist.csv and watched.csv.</p>
+    <label>Watchlists (pick several files, one per person)</label>
+    <input type="file" id="lbWatch" accept=".csv" multiple>
+    <label>Already watched (skipped in the deck)</label>
+    <input type="file" id="lbSeen" accept=".csv" multiple>
+    <p id="lbInfo" class="sub" style="margin-top:10px"></p>
+    <p class="sub">With watchlists loaded, the deck comes only from those films. Streaming, genre, age rating, score and year filters still apply. Keywords and actors do not.</p>
+  </details>
 
   <label class="check"><input type="checkbox" id="screenOnly"><span>Projector mode. This screen shows the QR code, player progress and matches. I will not swipe on it.</span></label>
 
@@ -350,6 +362,7 @@ async function pool(items, n, fn) {
 async function enrich(m) {
   const d = await tm('/movie/' + m.id, { append_to_response: 'videos,watch/providers,release_dates' });
   m.runtime = d.runtime || 0;
+  m.genreIds = (d.genres || []).map(g => String(g.id));
   const us = (d.release_dates?.results || []).find(r => r.iso_3166_1 === 'US');
   m.cert = us ? (us.release_dates.find(x => x.certification) || {}).certification || '' : '';
   const vids = (d.videos?.results || []).filter(v => v.site === 'YouTube');
@@ -358,12 +371,14 @@ async function enrich(m) {
   const reg = (d['watch/providers']?.results || {})[region] || {};
   m.watch = reg.link || '';
   const all = reg.flatrate || [];
+  m.onSel = !svcSel.length || all.some(p => svcSel.includes(String(p.provider_id)));
   let prov = svcSel.length ? all.filter(p => svcSel.includes(String(p.provider_id))) : all;
   if (!prov.length) prov = all;
   m.providers = prov.map(p => ({ name: p.provider_name, logo: IMG92 + p.logo_path }));
 }
 
 async function buildDeck() {
+  if (lb.watch.length) return buildFromWatchlists();
   const base = {
     sort_by: 'popularity.desc', include_adult: 'false', 'vote_count.gte': '150',
     'vote_average.gte': $('rating').value,
@@ -376,7 +391,8 @@ async function buildDeck() {
 
   const certs = picked('certs');
   const list = certs.length ? certs : [null];
-  const per = certs.length ? Math.ceil(4 / certs.length) : 4;
+  const want = lb.seen.size ? 8 : 4;   // fetch extra pages when watched films will be skipped
+  const per = certs.length ? Math.ceil(want / certs.length) : want;
   const jobs = [];
   list.forEach(c => { for (let n = 1; n <= per; n++) jobs.push({ ...base, page: n, ...(c ? { certification_country: 'US', certification: c } : {}) }); });
   const pages = await Promise.all(jobs.map(p => tm('/discover/movie', p).catch(() => ({ results: [] }))));
@@ -388,16 +404,80 @@ async function buildDeck() {
     out.push({ id: m.id, title: m.title, year: (m.release_date || '').slice(0, 4), rating: m.vote_average.toFixed(1), overview: m.overview, poster: IMG + m.poster_path });
   });
   for (let i = out.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [out[i], out[j]] = [out[j], out[i]]; }
-  const trimmed = out.slice(0, 80);
+  const trimmed = out.filter(m => !lb.seen.has(lbKey(m.title, m.year))).slice(0, 80);
   await pool(trimmed, 8, enrich);
   return trimmed;
+}
+
+/* ---------- Letterboxd CSV import ---------- */
+const lb = { watch: [], seen: new Set() };
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim();
+const lbKey = (name, year) => norm(name) + '|' + year;
+
+function parseCsv(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (c !== '\r') cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+async function readFilms(files) {
+  const out = [];
+  for (const f of files) {
+    const rows = parseCsv((await f.text()).replace(/^﻿/, ''));
+    if (!rows.length) continue;
+    const h = rows.shift().map(x => x.trim().toLowerCase());
+    const ni = h.indexOf('name'), yi = h.indexOf('year');
+    if (ni < 0) continue;
+    rows.forEach(r => { if (r[ni]) out.push({ name: r[ni], year: yi >= 0 ? (r[yi] || '').trim() : '' }); });
+  }
+  return out;
+}
+function lbInfo() {
+  const w = new Set(lb.watch.map(f => lbKey(f.name, f.year))).size;
+  $('lbInfo').textContent = [w && `${w} watchlist films loaded`, lb.seen.size && `${lb.seen.size} watched films will be skipped`].filter(Boolean).join(' · ');
+  $('c_lb').textContent = (w || lb.seen.size) ? '(on)' : '';
+}
+$('lbWatch').onchange = async e => { lb.watch = await readFilms(e.target.files); lbInfo(); };
+$('lbSeen').onchange = async e => { lb.seen = new Set((await readFilms(e.target.files)).map(f => lbKey(f.name, f.year))); lbInfo(); };
+
+// deck from the uploaded watchlists: find each film on TMDB, then apply the streaming, genre, age rating, score and year filters
+async function buildFromWatchlists() {
+  const uniq = new Map();
+  lb.watch.forEach(f => { const k = lbKey(f.name, f.year); if (!uniq.has(k) && !lb.seen.has(k)) uniq.set(k, f); });
+  const films = shuffle([...uniq.values()]).slice(0, 120);
+  const certs = picked('certs'), gens = picked('genres'), minScore = Number($('rating').value), since = Number($('year').value) || 0;
+  const keep = [];
+  await pool(films, 8, async f => {
+    let r = (await tm('/search/movie', { query: f.name, ...(f.year ? { year: f.year } : {}) })).results;
+    if (!r.length && f.year) r = (await tm('/search/movie', { query: f.name })).results;
+    const hit = r.find(x => x.poster_path);
+    if (!hit || keep.some(k => k.id === hit.id)) return;
+    const m = { id: hit.id, title: hit.title, year: (hit.release_date || '').slice(0, 4), rating: hit.vote_average.toFixed(1), overview: hit.overview, poster: IMG + hit.poster_path };
+    await enrich(m);
+    if (svcSel.length && !m.onSel) return;
+    if (certs.length && !certs.includes(m.cert)) return;
+    if (gens.length && !gens.some(g => m.genreIds.includes(g))) return;
+    if (Number(m.rating) < minScore || (Number(m.year) || 0) < since) return;
+    keep.push(m);
+  });
+  return shuffle(keep).slice(0, 80);
 }
 
 /* ---------- card and detail HTML ---------- */
 const fmtRt = r => r ? `${Math.floor(r / 60)}h ${r % 60}m` : '';
 const meta = m => [m.year, '★ ' + m.rating, m.cert, fmtRt(m.runtime)].filter(Boolean).join(' · ');
 const trailerUrl = m => m.trailer ? 'https://www.youtube.com/watch?v=' + m.trailer : '';
-const trailerLink = m => m.trailer ? `<a class="tl" href="${trailerUrl(m)}" target="_blank" rel="noopener">▶ Trailer</a>` : '';
+const lbUrl = m => 'https://letterboxd.com/tmdb/' + m.id;
+const extraLinks = m => (m.trailer ? `<a class="tl" href="${trailerUrl(m)}" target="_blank" rel="noopener">▶ Trailer</a>` : '')
+  + `<a class="tl" href="${lbUrl(m)}" target="_blank" rel="noopener">Letterboxd</a>`;
 function provHtml(m) {
   if (!m.providers || !m.providers.length) return '<span class="sub" style="margin:0">No streaming info</span>';
   const logos = m.providers.map(p => `<img class="plogo" src="${esc(p.logo)}" title="${esc(p.name)}" alt="${esc(p.name)}">`).join('');
@@ -562,7 +642,7 @@ function cardEl(m, top) {
   c.innerHTML = `<div class="poster" style="background-image:url(${esc(m.poster)})"></div>
     <div class="stamp like">LIKE</div><div class="stamp nope">NOPE</div>
     <div class="info"><h2>${esc(m.title)}</h2><div class="meta">${esc(meta(m))}</div><p>${esc(m.overview)}</p>
-    <div class="links">${provHtml(m)}${trailerLink(m)}</div></div>`;
+    <div class="links">${provHtml(m)}${extraLinks(m)}</div></div>`;
   return c;
 }
 
@@ -635,14 +715,14 @@ function onMatch(m) {
   if (isHost) renderDisplay();
   if (isHost && !hostPlays) return;
   $('overlay').innerHTML = `<div class="box"><h3>IT'S A MATCH</h3><img class="bp" src="${esc(m.poster)}"><h2>${esc(m.title)}</h2>
-    <p class="sub">${esc(meta(m))}</p><div class="links">${provHtml(m)}${trailerLink(m)}</div>
+    <p class="sub">${esc(meta(m))}</p><div class="links">${provHtml(m)}${extraLinks(m)}</div>
     <button class="primary" id="keep">Keep swiping</button></div>`;
   $('overlay').classList.add('on');
   $('keep').onclick = () => $('overlay').classList.remove('on');
   if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
 }
 $('mbtn').onclick = () => {
-  $('overlay').innerHTML = `<div class="box"><h3>Matches</h3>${matches.map(m => `<div class="mrow"><img src="${esc(m.poster)}"><div><b>${esc(m.title)}</b><br><span class="sub">${esc(meta(m))}</span><br>${provHtml(m)} ${trailerLink(m)}</div></div>`).join('') || '<p class="sub">None yet.</p>'}<button class="primary" id="keep">Close</button></div>`;
+  $('overlay').innerHTML = `<div class="box"><h3>Matches</h3>${matches.map(m => `<div class="mrow"><img src="${esc(m.poster)}"><div><b>${esc(m.title)}</b><br><span class="sub">${esc(meta(m))}</span><br>${provHtml(m)} ${extraLinks(m)}</div></div>`).join('') || '<p class="sub">None yet.</p>'}<button class="primary" id="keep">Close</button></div>`;
   $('overlay').classList.add('on');
   $('keep').onclick = () => $('overlay').classList.remove('on');
 };
@@ -671,7 +751,7 @@ function renderDisplay() {
   main.innerHTML = `<div class="dposter" style="background-image:url(${esc(m.poster)})"></div>
     <div class="dinfo"><div class="tag">MATCH ${matches.length - focus} OF ${matches.length}</div><h1>${esc(m.title)}</h1>
     <div class="meta">${esc(meta(m))}</div><p>${esc(m.overview)}</p>
-    <div class="links">${provHtml(m)}${m.trailer ? `<div><div class="dqr2">${qrSvg(trailerUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for trailer</div></div>` : ''}</div></div>`;
+    <div class="links">${provHtml(m)}${m.trailer ? `<div><div class="dqr2">${qrSvg(trailerUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for trailer</div></div>` : ''}<div><div class="dqr2">${qrSvg(lbUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for Letterboxd</div></div></div></div>`;
   $('dstrip').innerHTML = matches.map((x, i) => `<img data-i="${i}" class="${i === focus ? 'cur' : ''}" src="${esc(x.poster)}">`).join('');
   $('dstrip').querySelectorAll('img').forEach(im => im.onclick = () => { focus = +im.dataset.i; renderDisplay(); });
 }
