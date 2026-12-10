@@ -262,15 +262,17 @@ chips('genres', GENRES); chips('certs', CERTS);
 
 /* streaming services: full list for the chosen region comes from TMDB, searchable */
 const svcPicked = new Set();
-const PINNED = [/angel/i];   // add more patterns here to pin other services, e.g. /crunchyroll/i
+// pinned buttons: Angel Studios first (matched by name), then the original nine by TMDB provider id
+const PIN_IDS = SERVICES.map(([id]) => String(id));
+const pinRank = s => /angel/i.test(s.name) ? 0 : (i => i >= 0 ? i + 1 : null)(PIN_IDS.indexOf(s.id));
 let svcAll = SERVICES.map(([id, name]) => ({ id: String(id), name }));   // fallback until TMDB answers
 function renderSvc() {
   const q = $('svcFind').value.trim().toLowerCase();
   let list = svcAll.filter(s => !q || s.name.toLowerCase().includes(q));
   if (!q) {
-    // pinned services always get a button, ahead of the popularity list
-    const pin = s => PINNED.some(r => r.test(s.name));
-    list = [...list.filter(pin), ...list.filter(s => !pin(s))].filter((s, i) => i < 20 || svcPicked.has(s.id));
+    // default view: only the pinned services (plus anything already picked); search reaches the rest
+    list = list.filter(s => pinRank(s) !== null || svcPicked.has(s.id))
+      .sort((a, b) => (pinRank(a) ?? 99) - (pinRank(b) ?? 99));
   }
   const el = $('services'); el.innerHTML = '';
   list.forEach(s => {
