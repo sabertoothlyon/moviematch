@@ -139,6 +139,7 @@ button.primary:disabled{opacity:.4}
       <label>Region (2 letter code)</label>
       <input id="region" value="US" maxlength="2">
       <label>Services (none selected means any)</label>
+      <input id="svcFind" placeholder="Search all services: Angel, Crunchyroll, Criterion..." autocomplete="off">
       <div id="services" class="chips"></div>
     </details>
 
@@ -243,7 +244,7 @@ const matched = new Set();
 /* ---------- setup UI ---------- */
 function counts() {
   const set = (id, n) => $(id).textContent = n ? `(${n})` : '';
-  set('c_svc', picked('services').length);
+  set('c_svc', svcPicked.size);
   set('c_gen', picked('genres').length + picked('certs').length);
   set('c_kw', selKw.length + selCast.length);
 }
@@ -257,7 +258,40 @@ function chips(id, list) {
   });
 }
 const picked = id => [...$(id).querySelectorAll('.on')].map(s => s.dataset.id);
-chips('services', SERVICES); chips('genres', GENRES); chips('certs', CERTS);
+chips('genres', GENRES); chips('certs', CERTS);
+
+/* streaming services: full list for the chosen region comes from TMDB, searchable */
+const svcPicked = new Set();
+const PINNED = [/angel/i];   // add more patterns here to pin other services, e.g. /crunchyroll/i
+let svcAll = SERVICES.map(([id, name]) => ({ id: String(id), name }));   // fallback until TMDB answers
+function renderSvc() {
+  const q = $('svcFind').value.trim().toLowerCase();
+  let list = svcAll.filter(s => !q || s.name.toLowerCase().includes(q));
+  if (!q) {
+    // pinned services always get a button, ahead of the popularity list
+    const pin = s => PINNED.some(r => r.test(s.name));
+    list = [...list.filter(pin), ...list.filter(s => !pin(s))].filter((s, i) => i < 20 || svcPicked.has(s.id));
+  }
+  const el = $('services'); el.innerHTML = '';
+  list.forEach(s => {
+    const c = document.createElement('span');
+    c.textContent = s.name;
+    if (svcPicked.has(s.id)) c.className = 'on';
+    c.onclick = () => { svcPicked.has(s.id) ? svcPicked.delete(s.id) : svcPicked.add(s.id); c.classList.toggle('on'); counts(); };
+    el.appendChild(c);
+  });
+  if (!list.length) el.textContent = 'No service by that name in this region.';
+}
+async function loadServices() {
+  if (!$('key').value.trim()) return renderSvc();
+  try {
+    const r = (await tm('/watch/providers/movie', { watch_region: ($('region').value.trim() || 'US').toUpperCase() })).results;
+    svcAll = r.sort((a, b) => (a.display_priority ?? 999) - (b.display_priority ?? 999)).map(p => ({ id: String(p.provider_id), name: p.provider_name }));
+  } catch (e) {}
+  renderSvc();
+}
+$('svcFind').oninput = renderSvc;
+$('region').onchange = loadServices;
 $('rating').oninput = e => $('rv').textContent = e.target.value;
 $('key').value = localStorage.getItem('tmdbkey') || 'c729fdf1cdb1704662034d0ab1a3a749';
 $('screenOnly').checked = innerWidth >= 900;
@@ -300,6 +334,7 @@ function picker(inId, sugId, selId, path, store, fmt) {
   };
   inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const f = sug.querySelector('span'); if (f) f.click(); } };
 }
+renderSvc(); loadServices();
 picker('kwIn', 'kwSug', 'kwSel', '/search/keyword', selKw, x => x.name);
 picker('castIn', 'castSug', 'castSel', '/search/person', selCast, x => x.name + (x.known_for_department ? ` (${x.known_for_department})` : ''));
 
@@ -383,7 +418,7 @@ $('go').onclick = async () => {
   localStorage.setItem('tmdbkey', key);
   hostPlays = !$('screenOnly').checked;
   region = ($('region').value.trim() || 'US').toUpperCase();
-  svcSel = picked('services');
+  svcSel = [...svcPicked];
   $('go').disabled = true; setMsg('Finding movies...');
   try {
     deck = await buildDeck();
