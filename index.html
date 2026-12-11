@@ -105,6 +105,19 @@ button.primary:disabled{opacity:.4}
 .dstrip img{height:100%;border-radius:8px;cursor:pointer;opacity:.55}
 .dstrip img.cur{opacity:1;outline:3px solid var(--yes)}
 
+.top .chip{font-size:13px;padding:6px 10px}
+.top span{font-size:15px}
+.dtop .grp{display:flex;gap:10px}
+.rwrap{width:100%;min-height:0}
+.rwrap h2{margin:0 0 14px;font-size:clamp(20px,2.4vw,36px)}
+.rgrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}
+.rc{background:var(--card);border-radius:14px;overflow:hidden}
+.rc .rp{aspect-ratio:2/3;background:center/cover no-repeat}
+.rc .rt{padding:10px 12px;font-size:clamp(12px,1.2vw,18px)}
+.rc .rt b{display:block}
+.rc .cnt{color:var(--warn);font-weight:800}
+.rc .who{color:var(--mute);font-size:.85em;margin-top:3px}
+
 /* wide screens: laptop and projector */
 @media (min-width:900px){
   #setup{max-width:1200px}
@@ -210,14 +223,14 @@ button.primary:disabled{opacity:.4}
 <div id="swipe" class="screen">
   <div class="top">
     <span>Movie Match</span>
-    <div class="grp"><button id="sbtn" class="chip" style="display:none">📺 Screen</button><button id="mbtn" class="chip">♥ 0</button></div>
+    <div class="grp"><button id="sbtn" class="chip" style="display:none">📺 Screen</button><button id="rbtn" class="chip">🥈 Runner-ups</button><button id="mbtn" class="chip">♥ 0</button></div>
   </div>
   <div id="stack"></div>
   <div class="btns"><button id="no">✕</button><button id="undo" title="Undo">↶</button><button id="yes">♥</button></div>
 </div>
 
 <div id="display" class="screen">
-  <div class="dtop"><h1>Movie Match</h1><button id="dback" class="chip" style="display:none">Back to swiping</button></div>
+  <div class="dtop"><h1>Movie Match</h1><div class="grp"><button id="dview" class="chip">Runner-ups</button><button id="dback" class="chip" style="display:none">Back to swiping</button></div></div>
   <div class="dgrid">
     <aside>
       <div id="dqr"></div>
@@ -248,7 +261,7 @@ const qrSvg = (url, cell = 6) => { const q = qrcode(0, 'M'); q.addData(url); q.m
 
 let peer, conns = [], hostConn = null, isHost = false, started = false, hostPlays = true;
 let deck = [], idx = 0, matches = [], focus = 0, busy = false;
-let region = 'US', svcSel = [], joinUrl = '';
+let region = 'US', svcSel = [], joinUrl = '', dview = 'match', doneShown = false;
 const selKw = [], selCast = [];
 const likes = {};       // host only: movieId -> Set of player ids
 const matched = new Set();
@@ -534,13 +547,14 @@ $('go').onclick = async () => {
           updatePlayers();
         }
       }
+      if (d.t === 'runnersReq') c.send({ t: 'runners', list: runnerUps() });
       if (d.t === 'swipe') { c.n = prog[c.pid] = d.n; handleLike(c.pid, d.id, d.like); }
       if (d.t === 'undo') { c.n = prog[c.pid] = d.n; likes[d.id]?.delete(c.pid); }
       renderRoster();
     });
     c.on('close', () => { conns = conns.filter(x => x !== c); updatePlayers(); });
   });
-  setInterval(() => { updatePlayers(); checkAll(); }, 3000);
+  setInterval(() => { updatePlayers(); checkAll(); checkDone(); if (dview === 'runners') renderDisplay(); }, 3000);
 };
 
 function updatePlayers() {
@@ -568,6 +582,47 @@ function tryMatch(id) {
   onMatch(m);
 }
 const checkAll = () => Object.keys(likes).forEach(k => tryMatch(Number(k)));
+
+// runner-ups: films without a full match, ranked by how many players liked them
+function runnerUps() {
+  const ps = allPlayers();
+  return Object.keys(likes).map(k => {
+    const m = deck.find(x => x.id === Number(k));
+    if (!m || matched.has(m.id)) return null;
+    const who = ps.filter(p => likes[k].has(p.id)).map(p => p.name);
+    return who.length ? { m, who, n: who.length, of: ps.length } : null;
+  }).filter(Boolean).sort((a, b) => b.n - a.n || Number(b.m.rating) - Number(a.m.rating)).slice(0, 8);
+}
+
+// when everyone has finished the deck with no full match, push the runner-ups to every screen
+function checkDone() {
+  if (!started) return;
+  const ps = players();
+  if (!(ps.length >= 2 && ps.every(p => p.n >= deck.length))) { doneShown = false; return; }
+  if (doneShown || matches.length) return;
+  doneShown = true;
+  const list = runnerUps(), title = 'No full match. Closest picks';
+  conns.forEach(c => c.open && c.send({ t: 'runners', list, title }));
+  if (hostPlays) showRunners(list, title);
+  dview = 'runners'; renderDisplay();
+}
+
+function showRunners(list, title) {
+  $('overlay').innerHTML = `<div class="box"><h3 style="color:var(--warn)">${esc(title || 'Runner-ups')}</h3>`
+    + (list.length ? list.map(r => `<div class="mrow"><img src="${esc(r.m.poster)}"><div><b>${esc(r.m.title)}</b><br><span class="sub">${esc(meta(r.m))}</span><br><span class="sub" style="color:var(--warn)">Liked by ${r.who.map(esc).join(', ')} (${r.n} of ${r.of})</span><br>${provHtml(r.m)} ${extraLinks(r.m)}</div></div>`).join('')
+      : '<p class="sub">Nobody has liked a film yet.</p>')
+    + '<button class="primary" id="keep">Close</button></div>';
+  $('overlay').classList.add('on');
+  $('keep').onclick = () => $('overlay').classList.remove('on');
+}
+
+function runnersHtml() {
+  const list = runnerUps().slice(0, 6);
+  if (!list.length) return '<div class="dwait"><h1>No likes yet</h1><p>Runner-ups appear once people start liking films</p></div>';
+  return `<div class="rwrap"><h2>${matches.length ? 'Runner-ups' : 'No full match yet. Closest picks'}</h2><div class="rgrid">`
+    + list.map(r => `<div class="rc"><div class="rp" style="background-image:url(${esc(r.m.poster)})"></div><div class="rt"><b>${esc(r.m.title)}</b><span class="cnt">${r.n} of ${r.of}</span><div class="who">${r.who.map(esc).join(', ')}</div></div></div>`).join('')
+    + '</div></div>';
+}
 
 /* ---------- guest ---------- */
 if (location.hash.length > 1) joinRoom(location.hash.slice(1));
@@ -606,6 +661,7 @@ function joinRoom(hostId) {
         begin(d.resume || 0);
       }
       if (d.t === 'match') onMatch(d.m);
+      if (d.t === 'runners') showRunners(d.list, d.title);
     });
     c.on('close', () => { if (hostConn === c) { net(true); scheduleRetry(); } });
     scheduleRetry();   // watchdog: tries again if this attempt never opens
@@ -712,7 +768,7 @@ addEventListener('keydown', e => {
 function onMatch(m) {
   matches.unshift(m); focus = 0;
   $('mbtn').textContent = '♥ ' + matches.length;
-  if (isHost) renderDisplay();
+  if (isHost) { dview = 'match'; renderDisplay(); }
   if (isHost && !hostPlays) return;
   $('overlay').innerHTML = `<div class="box"><h3>IT'S A MATCH</h3><img class="bp" src="${esc(m.poster)}"><h2>${esc(m.title)}</h2>
     <p class="sub">${esc(meta(m))}</p><div class="links">${provHtml(m)}${extraLinks(m)}</div>
@@ -742,6 +798,8 @@ function renderDisplay() {
   renderRoster();
   $('dback').style.display = hostPlays ? '' : 'none';
   const main = $('dmain');
+  $('dview').textContent = dview === 'runners' ? 'Matches' : 'Runner-ups';
+  if (dview === 'runners') { main.innerHTML = runnersHtml(); $('dstrip').innerHTML = ''; return; }
   if (!matches.length) {
     main.innerHTML = `<div class="dwait"><h1>Waiting for the first match</h1><p>${deck.length} movies in the deck</p></div>`;
     $('dstrip').innerHTML = '';
@@ -756,6 +814,8 @@ function renderDisplay() {
   $('dstrip').querySelectorAll('img').forEach(im => im.onclick = () => { focus = +im.dataset.i; renderDisplay(); });
 }
 $('sbtn').onclick = () => { show('display'); renderDisplay(); };
+$('rbtn').onclick = () => isHost ? showRunners(runnerUps()) : (hostConn && hostConn.open && hostConn.send({ t: 'runnersReq' }));
+$('dview').onclick = () => { dview = dview === 'runners' ? 'match' : 'runners'; renderDisplay(); };
 $('dback').onclick = () => { show('swipe'); };
 </script>
 </body>
