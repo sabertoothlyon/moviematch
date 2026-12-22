@@ -147,14 +147,19 @@ button.primary:disabled{opacity:.4}
   <h1>Movie Match</h1>
   <p class="sub">Build a deck. Everyone swipes. First movie everyone likes wins.</p>
 
+  <div class="chips" id="modeChips" style="margin-bottom:12px"><span class="on" data-m="stream">📺 Streaming</span><span data-m="theater">🎟 In theaters</span></div>
+
   <div class="grid">
     <details class="sec" open>
-      <summary>Streaming <small id="c_svc"></small></summary>
+      <summary>Where to watch <small id="c_svc"></small></summary>
       <label>Region (2 letter code)</label>
       <input id="region" value="US" maxlength="2">
-      <label>Services (none selected means any)</label>
-      <input id="svcFind" placeholder="Search all services: Angel, Crunchyroll, Criterion..." autocomplete="off">
-      <div id="services" class="chips"></div>
+      <div id="svcWrap">
+        <label>Services (none selected means any)</label>
+        <input id="svcFind" placeholder="Search all services: Angel, Crunchyroll, Criterion..." autocomplete="off">
+        <div id="services" class="chips"></div>
+      </div>
+      <p id="theaterNote" class="sub" style="display:none;margin-top:12px">Films released in theaters in your region over the last six weeks. Genre, age rating, score, keyword and actor filters still apply.</p>
     </details>
 
     <details class="sec">
@@ -190,7 +195,7 @@ button.primary:disabled{opacity:.4}
     <label>Already watched (skipped in the deck)</label>
     <input type="file" id="lbSeen" accept=".csv" multiple>
     <p id="lbInfo" class="sub" style="margin-top:10px"></p>
-    <p class="sub">With watchlists loaded, the deck comes only from those films. Streaming, genre, age rating, score and year filters still apply. Keywords and actors do not.</p>
+    <p class="sub">With watchlists loaded, the deck comes only from those films (ignored in theaters mode). Streaming, genre, age rating, score and year filters still apply. Keywords and actors do not.</p>
   </details>
 
   <label class="check"><input type="checkbox" id="screenOnly"><span>Projector mode. This screen shows the QR code, player progress and matches. I will not swipe on it.</span></label>
@@ -261,7 +266,7 @@ const qrSvg = (url, cell = 6) => { const q = qrcode(0, 'M'); q.addData(url); q.m
 
 let peer, conns = [], hostConn = null, isHost = false, started = false, hostPlays = true;
 let deck = [], idx = 0, matches = [], focus = 0, busy = false;
-let region = 'US', svcSel = [], joinUrl = '', dview = 'match', doneShown = false;
+let region = 'US', svcSel = [], joinUrl = '', dview = 'match', doneShown = false, mode = 'stream';
 const selKw = [], selCast = [];
 const likes = {};       // host only: movieId -> Set of player ids
 const matched = new Set();
@@ -318,6 +323,12 @@ async function loadServices() {
   renderSvc();
 }
 $('svcFind').oninput = renderSvc;
+document.querySelectorAll('#modeChips span').forEach(s => s.onclick = () => {
+  mode = s.dataset.m;
+  document.querySelectorAll('#modeChips span').forEach(x => x.classList.toggle('on', x === s));
+  $('svcWrap').style.display = mode === 'theater' ? 'none' : '';
+  $('theaterNote').style.display = mode === 'theater' ? '' : 'none';
+});
 $('region').onchange = loadServices;
 $('rating').oninput = e => $('rv').textContent = e.target.value;
 $('key').value = localStorage.getItem('tmdbkey') || 'c729fdf1cdb1704662034d0ab1a3a749';
@@ -387,16 +398,22 @@ async function enrich(m) {
   m.onSel = !svcSel.length || all.some(p => svcSel.includes(String(p.provider_id)));
   let prov = svcSel.length ? all.filter(p => svcSel.includes(String(p.provider_id))) : all;
   if (!prov.length) prov = all;
-  m.providers = prov.map(p => ({ name: p.provider_name, logo: IMG92 + p.logo_path }));
+  m.providers = m.theater ? [] : prov.map(p => ({ name: p.provider_name, logo: IMG92 + p.logo_path }));
 }
 
 async function buildDeck() {
-  if (lb.watch.length) return buildFromWatchlists();
+  if (lb.watch.length && mode === 'stream') return buildFromWatchlists();
   const base = {
     sort_by: 'popularity.desc', include_adult: 'false', 'vote_count.gte': '150',
     'vote_average.gte': $('rating').value,
     'primary_release_date.gte': ($('year').value || 1900) + '-01-01'
   };
+  if (mode === 'theater') {
+    // now playing: theatrical releases (limited or wide) in this region within the last 45 days
+    const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+    delete base['primary_release_date.gte'];
+    Object.assign(base, { region, with_release_type: '2|3', 'release_date.gte': day(-45), 'release_date.lte': day(0), 'vote_count.gte': '10' });
+  }
   if (svcSel.length) { base.with_watch_providers = svcSel.join('|'); base.watch_region = region; base.with_watch_monetization_types = 'flatrate'; }
   const g = picked('genres'); if (g.length) base.with_genres = g.join('|');
   if (selKw.length) base.with_keywords = selKw.map(x => x.id).join('|');
@@ -414,7 +431,7 @@ async function buildDeck() {
   pages.flatMap(x => x.results).forEach(m => {
     if (!m.poster_path || seen.has(m.id)) return;
     seen.add(m.id);
-    out.push({ id: m.id, title: m.title, year: (m.release_date || '').slice(0, 4), rating: m.vote_average.toFixed(1), overview: m.overview, poster: IMG + m.poster_path });
+    out.push({ id: m.id, title: m.title, year: (m.release_date || '').slice(0, 4), rating: m.vote_average.toFixed(1), overview: m.overview, poster: IMG + m.poster_path, theater: mode === 'theater' });
   });
   for (let i = out.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [out[i], out[j]] = [out[j], out[i]]; }
   const trimmed = out.filter(m => !lb.seen.has(lbKey(m.title, m.year))).slice(0, 80);
@@ -491,7 +508,9 @@ const trailerUrl = m => m.trailer ? 'https://www.youtube.com/watch?v=' + m.trail
 const lbUrl = m => 'https://letterboxd.com/tmdb/' + m.id;
 const extraLinks = m => (m.trailer ? `<a class="tl" href="${trailerUrl(m)}" target="_blank" rel="noopener">▶ Trailer</a>` : '')
   + `<a class="tl" href="${lbUrl(m)}" target="_blank" rel="noopener">Letterboxd</a>`;
+const showUrl = m => 'https://www.google.com/search?q=' + encodeURIComponent(m.title + ' ' + m.year + ' showtimes');
 function provHtml(m) {
+  if (m.theater) return `<a class="tl" href="${showUrl(m)}" target="_blank" rel="noopener">🎟 In theaters: showtimes</a>`;
   if (!m.providers || !m.providers.length) return '<span class="sub" style="margin:0">No streaming info</span>';
   const logos = m.providers.map(p => `<img class="plogo" src="${esc(p.logo)}" title="${esc(p.name)}" alt="${esc(p.name)}">`).join('');
   return m.watch ? `<a class="pv" href="${esc(m.watch)}" target="_blank" rel="noopener" title="Where to watch">${logos}</a>` : `<span>${logos}</span>`;
@@ -513,7 +532,7 @@ $('go').onclick = async () => {
   localStorage.setItem('tmdbkey', key);
   hostPlays = !$('screenOnly').checked;
   region = ($('region').value.trim() || 'US').toUpperCase();
-  svcSel = [...svcPicked];
+  svcSel = mode === 'theater' ? [] : [...svcPicked];
   $('go').disabled = true; setMsg('Finding movies...');
   try {
     deck = await buildDeck();
@@ -809,7 +828,7 @@ function renderDisplay() {
   main.innerHTML = `<div class="dposter" style="background-image:url(${esc(m.poster)})"></div>
     <div class="dinfo"><div class="tag">MATCH ${matches.length - focus} OF ${matches.length}</div><h1>${esc(m.title)}</h1>
     <div class="meta">${esc(meta(m))}</div><p>${esc(m.overview)}</p>
-    <div class="links">${provHtml(m)}${m.trailer ? `<div><div class="dqr2">${qrSvg(trailerUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for trailer</div></div>` : ''}<div><div class="dqr2">${qrSvg(lbUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for Letterboxd</div></div></div></div>`;
+    <div class="links">${provHtml(m)}${m.trailer ? `<div><div class="dqr2">${qrSvg(trailerUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for trailer</div></div>` : ''}<div><div class="dqr2">${qrSvg(lbUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for Letterboxd</div></div>${m.theater ? `<div><div class="dqr2">${qrSvg(showUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for showtimes</div></div>` : ''}</div></div>`;
   $('dstrip').innerHTML = matches.map((x, i) => `<img data-i="${i}" class="${i === focus ? 'cur' : ''}" src="${esc(x.poster)}">`).join('');
   $('dstrip').querySelectorAll('img').forEach(im => im.onclick = () => { focus = +im.dataset.i; renderDisplay(); });
 }
