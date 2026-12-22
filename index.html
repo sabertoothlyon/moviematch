@@ -108,6 +108,9 @@ button.primary:disabled{opacity:.4}
 .top .chip{font-size:13px;padding:6px 10px}
 .top span{font-size:15px}
 .dtop .grp{display:flex;gap:10px}
+.th{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:8px 0 14px}
+.th .tl{font-size:13px}
+.dinfo .near{font-size:clamp(13px,1.4vw,20px);color:var(--mute);margin-top:16px}
 .rwrap{width:100%;min-height:0}
 .rwrap h2{margin:0 0 14px;font-size:clamp(20px,2.4vw,36px)}
 .rgrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}
@@ -159,7 +162,12 @@ button.primary:disabled{opacity:.4}
         <input id="svcFind" placeholder="Search all services: Angel, Crunchyroll, Criterion..." autocomplete="off">
         <div id="services" class="chips"></div>
       </div>
-      <p id="theaterNote" class="sub" style="display:none;margin-top:12px">Films released in theaters in your region over the last six weeks. Genre, age rating, score, keyword and actor filters still apply.</p>
+      <div id="theaterNote" style="display:none">
+        <p class="sub" style="margin-top:12px">Films released in theaters in your region over the last six weeks. Genre, age rating, score, keyword and actor filters still apply.</p>
+        <label>City or ZIP for nearby theaters (blank uses this device's location)</label>
+        <input id="placeIn" placeholder="City or ZIP" autocomplete="off">
+        <p class="sub" style="margin-top:8px">Theater names come from OpenStreetMap. Only the host's location is looked up.</p>
+      </div>
     </details>
 
     <details class="sec">
@@ -266,7 +274,7 @@ const qrSvg = (url, cell = 6) => { const q = qrcode(0, 'M'); q.addData(url); q.m
 
 let peer, conns = [], hostConn = null, isHost = false, started = false, hostPlays = true;
 let deck = [], idx = 0, matches = [], focus = 0, busy = false;
-let region = 'US', svcSel = [], joinUrl = '', dview = 'match', doneShown = false, mode = 'stream';
+let region = 'US', svcSel = [], joinUrl = '', dview = 'match', doneShown = false, mode = 'stream', theaters = [], theaterErr = '';
 const selKw = [], selCast = [];
 const likes = {};       // host only: movieId -> Set of player ids
 const matched = new Set();
@@ -508,6 +516,39 @@ const trailerUrl = m => m.trailer ? 'https://www.youtube.com/watch?v=' + m.trail
 const lbUrl = m => 'https://letterboxd.com/tmdb/' + m.id;
 const extraLinks = m => (m.trailer ? `<a class="tl" href="${trailerUrl(m)}" target="_blank" rel="noopener">▶ Trailer</a>` : '')
   + `<a class="tl" href="${lbUrl(m)}" target="_blank" rel="noopener">Letterboxd</a>`;
+/* nearby theaters: host location (or typed place) -> OpenStreetMap cinemas */
+async function findTheaters() {
+  const q = $('placeIn').value.trim();
+  let lat, lon;
+  if (q) {
+    const r = await (await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(q))).json();
+    if (!r.length) throw new Error('place not found');
+    lat = Number(r[0].lat); lon = Number(r[0].lon);
+  } else {
+    const pos = await new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, no, { timeout: 10000, maximumAge: 600000 }) : no(new Error('no geolocation')));
+    lat = pos.coords.latitude; lon = pos.coords.longitude;
+  }
+  const km = (a, b, c, d) => { const r = x => x * Math.PI / 180, h = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(d - b) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
+  const miles = ['US', 'GB', 'LR', 'MM'].includes(region);
+  for (const radius of [40000, 120000]) {
+    const ql = `[out:json][timeout:20];(node["amenity"="cinema"](around:${radius},${lat},${lon});way["amenity"="cinema"](around:${radius},${lat},${lon}););out center tags;`;
+    const res = await (await fetch('https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(ql))).json();
+    const seen = new Set();
+    const list = (res.elements || []).map(e => {
+      const t = e.tags || {}, la = e.lat ?? (e.center && e.center.lat), lo = e.lon ?? (e.center && e.center.lon);
+      return { name: t.name, city: t['addr:city'] || '', la, lo };
+    }).filter(t => t.name && t.la != null).map(t => ({ ...t, km: km(lat, lon, t.la, t.lo) })).sort((a, b) => a.km - b.km)
+      .filter(t => !seen.has(t.name.toLowerCase()) && seen.add(t.name.toLowerCase()))
+      .slice(0, 6).map(t => ({ name: t.name, city: t.city, d: miles ? (t.km * 0.621371).toFixed(1) + ' mi' : t.km.toFixed(1) + ' km' }));
+    if (list.length) return list;
+  }
+  return [];
+}
+const theaterUrl = (m, t) => 'https://www.google.com/search?q=' + encodeURIComponent(`${m.title} showtimes ${t.name} ${t.city}`.trim());
+const theatersHtml = m => (m.theater && theaters.length)
+  ? '<div class="th">' + theaters.map(t => `<a class="tl" href="${esc(theaterUrl(m, t))}" target="_blank" rel="noopener">${esc(t.name)} · ${esc(t.d)}</a>`).join('') + '</div>' : '';
+const nearHtml = m => (m.theater && theaters.length)
+  ? '<div class="near">Nearby: ' + theaters.slice(0, 4).map(t => `${esc(t.name)} (${esc(t.d)})`).join(' · ') + '</div>' : '';
 const showUrl = m => 'https://www.google.com/search?q=' + encodeURIComponent(m.title + ' ' + m.year + ' showtimes');
 function provHtml(m) {
   if (m.theater) return `<a class="tl" href="${showUrl(m)}" target="_blank" rel="noopener">🎟 In theaters: showtimes</a>`;
@@ -524,7 +565,7 @@ const allPlayers = () => [
   ...conns.map((c, i) => ({ id: c.pid || c.peer, name: c.pname || 'Player ' + (i + 1), n: c.n || 0, away: Date.now() - (c.seen || 0) > AWAY_MS }))
 ];
 const players = () => allPlayers().filter(p => !p.away);
-const sendDeck = c => c.open && c.send({ t: 'deck', deck, resume: prog[c.pid] || 0, matches });
+const sendDeck = c => c.open && c.send({ t: 'deck', deck, resume: prog[c.pid] || 0, matches, theaters });
 
 $('go').onclick = async () => {
   const key = $('key').value.trim();
@@ -539,6 +580,15 @@ $('go').onclick = async () => {
     if (!deck.length) { setMsg('Zero movies matched. Loosen the filters.', true); $('go').disabled = false; return; }
   } catch (e) { setMsg(e.message, true); $('go').disabled = false; return; }
 
+  theaters = []; theaterErr = '';
+  if (mode === 'theater') {
+    setMsg('Finding nearby theaters...');
+    try {
+      theaters = await findTheaters();
+      if (!theaters.length) theaterErr = 'No theaters found nearby on OpenStreetMap. Showtimes links still work.';
+    } catch (e) { theaterErr = 'Could not get a location, so no nearby theaters. Showtimes links still work.'; }
+  }
+
   isHost = true;
   peer = new Peer('mm-' + rand());
   peer.on('error', e => { setMsg('Connection error: ' + e.type, true); $('go').disabled = false; });
@@ -549,6 +599,7 @@ $('go').onclick = async () => {
     $('link').value = joinUrl;
     $('lobbyTitle').textContent = `${deck.length} movies loaded. Scan to join`;
     show('lobby'); updatePlayers();
+    $('lobbyMsg').textContent = theaterErr;
   });
   peer.on('connection', c => {
     c.on('open', () => { c.seen = Date.now(); c.pid = c.peer; conns.push(c); updatePlayers(); });
@@ -675,7 +726,7 @@ function joinRoom(hostId) {
     });
     c.on('data', d => {
       if (d.t === 'deck') {
-        deck = d.deck; matches = d.matches || [];
+        deck = d.deck; matches = d.matches || []; theaters = d.theaters || [];
         $('mbtn').textContent = '♥ ' + matches.length;
         begin(d.resume || 0);
       }
@@ -790,7 +841,7 @@ function onMatch(m) {
   if (isHost) { dview = 'match'; renderDisplay(); }
   if (isHost && !hostPlays) return;
   $('overlay').innerHTML = `<div class="box"><h3>IT'S A MATCH</h3><img class="bp" src="${esc(m.poster)}"><h2>${esc(m.title)}</h2>
-    <p class="sub">${esc(meta(m))}</p><div class="links">${provHtml(m)}${extraLinks(m)}</div>
+    <p class="sub">${esc(meta(m))}</p><div class="links">${provHtml(m)}${extraLinks(m)}</div>${theatersHtml(m)}
     <button class="primary" id="keep">Keep swiping</button></div>`;
   $('overlay').classList.add('on');
   $('keep').onclick = () => $('overlay').classList.remove('on');
@@ -828,7 +879,7 @@ function renderDisplay() {
   main.innerHTML = `<div class="dposter" style="background-image:url(${esc(m.poster)})"></div>
     <div class="dinfo"><div class="tag">MATCH ${matches.length - focus} OF ${matches.length}</div><h1>${esc(m.title)}</h1>
     <div class="meta">${esc(meta(m))}</div><p>${esc(m.overview)}</p>
-    <div class="links">${provHtml(m)}${m.trailer ? `<div><div class="dqr2">${qrSvg(trailerUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for trailer</div></div>` : ''}<div><div class="dqr2">${qrSvg(lbUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for Letterboxd</div></div>${m.theater ? `<div><div class="dqr2">${qrSvg(showUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for showtimes</div></div>` : ''}</div></div>`;
+    <div class="links">${provHtml(m)}${m.trailer ? `<div><div class="dqr2">${qrSvg(trailerUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for trailer</div></div>` : ''}<div><div class="dqr2">${qrSvg(lbUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for Letterboxd</div></div>${m.theater ? `<div><div class="dqr2">${qrSvg(showUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for showtimes</div></div>` : ''}</div>${nearHtml(m)}</div>`;
   $('dstrip').innerHTML = matches.map((x, i) => `<img data-i="${i}" class="${i === focus ? 'cur' : ''}" src="${esc(x.poster)}">`).join('');
   $('dstrip').querySelectorAll('img').forEach(im => im.onclick = () => { focus = +im.dataset.i; renderDisplay(); });
 }
