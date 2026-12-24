@@ -133,9 +133,9 @@ button.primary:active{transform:translateY(3px);box-shadow:0 1px 0 #b08a00}
 .sec{background:#0d1f66;border:2px solid #2a3c9c}
 .sec summary{color:var(--acc);text-transform:uppercase;letter-spacing:.06em;font-weight:400}
 .marquee{overflow:hidden;white-space:nowrap;background:var(--acc);color:var(--ink);font-size:13px;letter-spacing:.12em;padding:6px 0;border-radius:6px;margin:4px 0 10px}
-.marquee span{display:inline-block;padding-left:100%;animation:mq 24s linear infinite}
-@keyframes mq{to{transform:translateX(-100%)}}
-@media (prefers-reduced-motion:reduce){.marquee span{animation:none;padding-left:0}}
+.marquee span{display:inline-block;animation:mq 40s linear infinite}
+@keyframes mq{to{transform:translateX(-50%)}}
+@media (prefers-reduced-motion:reduce){.marquee span{animation:none}}
 .card{border:5px solid #0b0b0b;border-radius:10px;background:#0b0b0b;box-shadow:0 12px 30px #000a}
 .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:16px;background:linear-gradient(90deg,#000,#222 60%,#111);z-index:3;pointer-events:none}
 .card::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,#ffffff2e 0,#ffffff00 32%,#ffffff00 70%,#ffffff12 100%);z-index:3;pointer-events:none}
@@ -158,6 +158,26 @@ button.primary:active{transform:translateY(3px);box-shadow:0 1px 0 #b08a00}
 .box.receipt .code{font-size:11px;letter-spacing:.3em;color:#555;margin-bottom:6px}
 .dinfo .tag{color:var(--acc)}
 .dstrip{border-bottom:10px solid #7a5230;padding-bottom:6px}
+.top span,.top .chip{white-space:nowrap}
+@media (max-width:480px){.top>span{display:none}.top{justify-content:flex-end}}
+.dwait{width:100%}
+.shelf{display:flex;align-items:flex-end;gap:2px;height:92px;padding:0 6px;margin-bottom:12px;overflow:hidden;border-bottom:10px solid #7a5230;box-shadow:0 5px 0 #4a3018}
+.shelf.deco{height:60px;margin:4px 0 14px}
+.sp{position:relative;flex:1 1 0;min-width:14px;max-width:36px;height:var(--v,100%);border-radius:2px 2px 0 0;background:linear-gradient(90deg,#0009,#0000 22%,#0000 78%,#0007),hsl(var(--hue,220) 52% 30%);box-shadow:inset 0 0 0 1px #0008;display:flex;flex-direction:column;align-items:center;padding-top:18px;overflow:hidden;color:#fff;transition:transform .2s}
+.sp::before{content:"";position:absolute;top:3px;left:3px;right:3px;height:11px;background:#f4efe0;border-radius:1px}
+.sp b{writing-mode:vertical-rl;font:400 11px Impact,"Arial Black",sans-serif;letter-spacing:.07em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:0;max-height:calc(100% - 4px);margin-top:2px;text-shadow:1px 1px 0 #0008}
+.sp i{position:absolute;bottom:2px;left:0;right:0;text-align:center;font-style:normal;color:var(--acc);font-size:8px;line-height:8px}
+.sp.back{filter:brightness(.5) saturate(.5)}
+.sp.slot{background:none;box-shadow:none;border:1px dashed #ffffff30;border-bottom:0;--v:100%}
+.sp.slot::before{display:none}
+.sp.slot.now{border-color:var(--acc);background:#ffd21f22}
+.sp.up{transform:translateY(-8px);box-shadow:0 -2px 0 var(--acc),inset 0 0 0 1px #0008}
+.sp.hit{transform:translateY(-16px);box-shadow:0 0 0 2px var(--yes),0 0 16px var(--yes)}
+.wall{display:flex;flex-direction:column;width:100%;margin-top:14px}
+.wrow{display:flex;align-items:flex-end;gap:2px;height:clamp(64px,12.5vh,108px);padding:12px 6px 0;border-bottom:8px solid #7a5230;margin-bottom:6px;box-shadow:0 4px 0 #4a3018}
+.wall .sp{max-width:42px}
+@keyframes pull{from{transform:translateY(-36px) scale(.92);opacity:0}to{transform:none;opacity:1}}
+.card.pull{animation:pull .28s ease-out}
 
 /* wide screens: laptop and projector */
 @media (min-width:900px){
@@ -185,9 +205,10 @@ button.primary:active{transform:translateY(3px);box-shadow:0 1px 0 #b08a00}
 <body>
 
 <div id="setup" class="screen active">
-  <div class="marquee"><span>★ OPEN LATE ★ NEW RELEASES ★ STAFF PICKS ★ BE KIND, REWIND ★ NO LATE FEES ★</span></div>
+  <div class="marquee"><span>★ OPEN LATE ★ NEW RELEASES ★ STAFF PICKS ★ BE KIND, REWIND ★ NO LATE FEES ★ ★ OPEN LATE ★ NEW RELEASES ★ STAFF PICKS ★ BE KIND, REWIND ★ NO LATE FEES ★ ★ OPEN LATE ★ NEW RELEASES ★ STAFF PICKS ★ BE KIND, REWIND ★ NO LATE FEES ★ ★ OPEN LATE ★ NEW RELEASES ★ STAFF PICKS ★ BE KIND, REWIND ★ NO LATE FEES ★ ★ OPEN LATE ★ NEW RELEASES ★ STAFF PICKS ★ BE KIND, REWIND ★ NO LATE FEES ★ ★ OPEN LATE ★ NEW RELEASES ★ STAFF PICKS ★ BE KIND, REWIND ★ NO LATE FEES ★ </span></div>
   <h1>📼 Movie Match</h1>
   <p class="sub">Walk the aisles and swipe right to rent. The first tape everyone grabs wins.</p>
+  <div id="decoShelf" class="shelf deco"></div>
 
   <div class="chips" id="modeChips" style="margin-bottom:12px"><span class="on" data-m="stream">📺 Streaming</span><span data-m="theater">🎟 In theaters</span></div>
 
@@ -277,6 +298,7 @@ button.primary:active{transform:translateY(3px);box-shadow:0 1px 0 #b08a00}
     <span>📼 Movie Match</span>
     <div class="grp"><button id="sbtn" class="chip" style="display:none">📺 Screen</button><button id="rbtn" class="chip">🥈 Runner-ups</button><button id="mbtn" class="chip">📼 0</button></div>
   </div>
+  <div id="shelf" class="shelf"></div>
   <div id="stack"></div>
   <div class="btns"><button id="no" title="Pass">✕</button><button id="undo" title="Rewind">⏪</button><button id="yes" title="Rent it">📼</button></div>
   <div class="tagline">Be kind, please rewind</div>
@@ -366,7 +388,7 @@ async function loadServices() {
   if (!$('key').value.trim()) return renderSvc();
   try {
     const r = (await tm('/watch/providers/movie', { watch_region: ($('region').value.trim() || 'US').toUpperCase() })).results;
-    svcAll = r.sort((a, b) => (a.display_priority ?? 999) - (b.display_priority ?? 999)).map(p => ({ id: String(p.provider_id), name: p.provider_name }));
+    if (r.length) svcAll = r.sort((a, b) => (a.display_priority ?? 999) - (b.display_priority ?? 999)).map(p => ({ id: String(p.provider_id), name: p.provider_name }));
   } catch (e) {}
   renderSvc();
 }
@@ -549,6 +571,39 @@ async function buildFromWatchlists() {
   return shuffle(keep).slice(0, 80);
 }
 
+/* ---------- shelves: tape spines for the phone shelf, the projector wall and the setup page ---------- */
+const myLikes = new Set();
+const hueOf = s => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+function spineHtml(m, cls = '', pips = 0) {
+  const h = hueOf(m.title);
+  return `<div class="sp ${cls}" style="--hue:${h % 360};--v:${88 + h % 12}%" title="${esc(m.title)}"><b>${esc(m.title)}</b><i>${'●'.repeat(Math.min(pips, 6))}</i></div>`;
+}
+// phone: the next tapes on the shelf. Rented tapes leave a gap, passed tapes stay dimmed, the tape in your hand is the lit slot
+function renderShelf() {
+  const el = $('shelf'); if (!el) return;
+  const from = Math.max(0, idx - 3), to = Math.min(deck.length, from + 16);
+  el.innerHTML = deck.slice(from, to).map((m, k) => {
+    const i = from + k;
+    if (i === idx) return '<div class="sp slot now"></div>';
+    if (i < idx) return myLikes.has(m.id) ? '<div class="sp slot"></div>' : spineHtml(m, 'back');
+    return spineHtml(m);
+  }).join('');
+}
+// projector: the whole deck on shelves. Tapes rise as players grab them, matches glow
+function wallHtml() {
+  const ids = new Set(allPlayers().map(p => p.id));
+  const per = Math.max(10, Math.ceil(deck.length / 4));
+  let rows = '';
+  for (let r = 0; r < deck.length; r += per) {
+    rows += '<div class="wrow">' + deck.slice(r, r + per).map(m => {
+      const n = likes[m.id] ? [...likes[m.id]].filter(x => ids.has(x)).length : 0;
+      return spineHtml(m, matched.has(m.id) ? 'hit' : n ? 'up' : '', n);
+    }).join('') + '</div>';
+  }
+  return `<div class="wall">${rows}</div>`;
+}
+$('decoShelf').innerHTML = Array.from({ length: 34 }, (_, i) => { const h = hueOf('s' + i * 13); return `<div class="sp" style="--hue:${h % 360};--v:${70 + h % 30}%"></div>`; }).join('');
+
 /* ---------- card and detail HTML ---------- */
 const fmtRt = r => r ? `${Math.floor(r / 60)}h ${r % 60}m` : '';
 const meta = m => [m.year, '★ ' + m.rating, m.cert, fmtRt(m.runtime)].filter(Boolean).join(' · ');
@@ -665,7 +720,7 @@ $('go').onclick = async () => {
     });
     c.on('close', () => { conns = conns.filter(x => x !== c); updatePlayers(); });
   });
-  setInterval(() => { updatePlayers(); checkAll(); checkDone(); if (dview === 'runners') renderDisplay(); }, 3000);
+  setInterval(() => { updatePlayers(); checkAll(); checkDone(); if (dview === 'runners' || (!matches.length && $('display').classList.contains('active'))) renderDisplay(); }, 3000);
 };
 
 function updatePlayers() {
@@ -805,7 +860,7 @@ function begin(resume = 0) {
 
 function cardEl(m, top) {
   const c = document.createElement('div');
-  c.className = 'card' + (top ? '' : ' back');
+  c.className = 'card' + (top ? ' pull' : ' back');
   c.innerHTML = `<div class="poster" style="background-image:url(${esc(m.poster)})"></div>
     ${ribbonHtml(m)}<div class="stamp like">RENT IT</div><div class="stamp nope">PASS</div>
     <div class="info"><h2>${esc(m.title)}</h2><div class="meta">${esc(meta(m))}</div><p>${esc(m.overview)}</p>
@@ -815,6 +870,7 @@ function cardEl(m, top) {
 
 function renderStack() {
   busy = false;
+  renderShelf();
   const st = $('stack'); st.innerHTML = '';
   if (idx >= deck.length) { st.innerHTML = '<div class="empty">That is every tape on the shelf. Hit rewind or reload with new filters.</div>'; return; }
   if (deck[idx + 1]) st.appendChild(cardEl(deck[idx + 1], false));
@@ -849,6 +905,7 @@ function swipe(like) {
   if (!card || idx >= deck.length || busy) return;
   busy = true;
   const m = deck[idx++];
+  if (like) myLikes.add(m.id);
   card.style.transition = 'transform .25s ease';
   card.style.transform = `translateX(${like ? 160 : -160}%) rotate(${like ? 25 : -25}deg)`;
   if (isHost) { handleLike('host', m.id, like); renderRoster(); }
@@ -860,6 +917,7 @@ function undo() {
   if (busy || idx <= 0 || !deck.length) return;
   idx--;
   const m = deck[idx];
+  myLikes.delete(m.id);
   if (isHost) { likes[m.id]?.delete('host'); renderRoster(); }
   else hostConn.send({ t: 'undo', id: m.id, n: idx });
   renderStack();
@@ -920,7 +978,7 @@ function renderDisplay() {
   $('dview').textContent = dview === 'runners' ? 'Matches' : 'Runner-ups';
   if (dview === 'runners') { main.innerHTML = runnersHtml(); $('dstrip').innerHTML = ''; return; }
   if (!matches.length) {
-    main.innerHTML = `<div class="dwait"><h1>Waiting for the first rental</h1><p>${deck.length} movies in the deck</p></div>`;
+    main.innerHTML = `<div class="dwait"><h1>Waiting for the first rental</h1><p>${deck.length} tapes on the shelves. A tape that rises up has been grabbed.</p>${wallHtml()}</div>`;
     $('dstrip').innerHTML = '';
     return;
   }
