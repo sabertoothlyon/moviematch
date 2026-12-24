@@ -151,6 +151,20 @@ button.primary:active{opacity:.8}
 @media (max-width:480px){.top>span{display:none}.top{justify-content:flex-end}}
 .dwait{width:100%}
 input[type=range],input[type=checkbox]{accent-color:#fff}
+.hero{position:relative;min-height:200px;border-radius:24px;overflow:hidden;margin-bottom:18px;display:flex;align-items:flex-end;background:linear-gradient(135deg,#1c1c1e,#0b0b0d)}
+.hero.has-bg{min-height:clamp(280px,42vh,540px)}
+.hero-bg{position:absolute;inset:0;background:center 20%/cover no-repeat;opacity:0;transform:scale(1.04);transition:opacity 1.2s;animation:kb 26s ease-in-out infinite alternate}
+.hero-bg.on{opacity:1}
+@keyframes kb{to{transform:scale(1.12)}}
+@media (prefers-reduced-motion:reduce){.hero-bg{animation:none}}
+.hero::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,#0b0b0d 2%,#0b0b0d66 45%,transparent 78%),linear-gradient(90deg,#0b0b0dcc,transparent 62%)}
+.hero-body{position:relative;z-index:1;padding:28px 26px;max-width:640px}
+.hero h1{font-size:clamp(40px,7vw,76px);line-height:1;margin:0 0 8px}
+.hero .sub{font-size:clamp(15px,2vw,19px);color:#d1d1d6;margin:0 0 20px}
+.hero-btns{display:flex;gap:10px;flex-wrap:wrap}
+.btn{padding:12px 22px;border:0;border-radius:12px;font-size:16px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btn.w{background:#fff;color:#000}
+.btn.g{background:#ffffff26;color:#fff;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
 .pwall{padding:4px;display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px;margin-top:18px;max-height:calc(100vh - 380px);overflow:hidden}
 .pt{position:relative;aspect-ratio:2/3;border-radius:6px;background:center/cover no-repeat;opacity:.35;transition:opacity .3s}
 .pt.up{opacity:1;box-shadow:0 0 0 2px #fff}
@@ -185,8 +199,17 @@ input[type=range],input[type=checkbox]{accent-color:#fff}
 <body>
 
 <div id="setup" class="screen active">
-  <h1>Movie Match</h1>
-  <p class="sub">Build a deck. Everyone swipes. The first film everyone likes wins.</p>
+  <section class="hero" id="hero">
+    <div class="hero-bg" id="heroBg"></div>
+    <div class="hero-body">
+      <h1>Movie Match</h1>
+      <p class="sub">Build a deck. Everyone swipes. The first film everyone likes wins.</p>
+      <div class="hero-btns">
+        <button class="btn w" id="heroStart">Get started</button>
+        <a class="btn g" id="heroTrailer" target="_blank" rel="noopener" style="display:none"></a>
+      </div>
+    </div>
+  </section>
 
   <div class="chips" id="modeChips" style="margin-bottom:12px"><span class="on" data-m="stream">Streaming</span><span data-m="theater">In theaters</span></div>
 
@@ -419,6 +442,25 @@ function picker(inId, sugId, selId, path, store, fmt) {
   inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const f = sug.querySelector('span'); if (f) f.click(); } };
 }
 renderSvc(); loadServices();
+
+/* hero banner: backdrop of a random trending film with a link to its trailer */
+const IMG_BG = innerWidth < 700 ? 'https://image.tmdb.org/t/p/w780' : 'https://image.tmdb.org/t/p/w1280';
+$('heroStart').onclick = () => $('modeChips').scrollIntoView({ behavior: 'smooth', block: 'start' });
+async function loadHero() {
+  if (!$('key').value.trim()) return;
+  try {
+    const list = (await tm('/trending/movie/week')).results.filter(m => m.backdrop_path && !m.adult).slice(0, 10);
+    if (!list.length) return;
+    const pick = list[Math.random() * list.length | 0];
+    $('heroBg').style.backgroundImage = `url(${IMG_BG + pick.backdrop_path})`;
+    $('heroBg').classList.add('on'); $('hero').classList.add('has-bg');
+    const d = await tm('/movie/' + pick.id, { append_to_response: 'videos' });
+    const vids = (d.videos?.results || []).filter(v => v.site === 'YouTube');
+    const v = vids.find(v => v.type === 'Trailer' && v.official) || vids.find(v => v.type === 'Trailer') || vids.find(v => v.type === 'Teaser');
+    if (v) { const a = $('heroTrailer'); a.href = 'https://www.youtube.com/watch?v=' + v.key; a.textContent = '▶ Trailer: ' + pick.title; a.style.display = ''; }
+  } catch (e) {}
+}
+loadHero();
 picker('kwIn', 'kwSug', 'kwSel', '/search/keyword', selKw, x => x.name);
 picker('castIn', 'castSug', 'castSel', '/search/person', selCast, x => x.name + (x.known_for_department ? ` (${x.known_for_department})` : ''));
 
