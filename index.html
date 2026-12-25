@@ -1209,9 +1209,16 @@ function buildReveal(win, close) {
     const words = m.title.split(' '); let line = '', y = 150;
     words.forEach(w => { if ((line + w).length > 12) { g.fillText(line.trim(), 128, y); y += 36; line = ''; } line += w + ' '; });
     g.fillText(line.trim(), 128, y);
-    const t = tex(c), im = new Image(); im.crossOrigin = 'anonymous';
-    im.onload = () => { try { g.drawImage(im, 0, 0, 256, 384); t.needsUpdate = true; } catch (e) { } };
-    im.src = m.poster; return t;
+    // WebGL needs CORS-clean pixels. A cache-busting param avoids a cached no-CORS copy from the swipe cards; a CORS proxy is the backup.
+    const t = tex(c), srcs = [m.poster + '?cors=1', 'https://images.weserv.nl/?w=256&url=' + encodeURIComponent(m.poster.replace(/^https?:\/\//, ''))];
+    const tryLoad = i => {
+      if (i >= srcs.length) return;
+      const im = new Image(); im.crossOrigin = 'anonymous';
+      im.onload = () => { try { g.drawImage(im, 0, 0, 256, 384); t.needsUpdate = true; t.loaded = true; } catch (e) { tryLoad(i + 1); } };
+      im.onerror = () => tryLoad(i + 1);
+      im.src = srcs[i];
+    };
+    tryLoad(0); return t;
   })();
   const frameMat = std({ color: 0x15110d, roughness: .6 }), goldMat = std({ color: 0xd4a937, roughness: .3, metalness: .85 });
   const poster = (m, w, h, x, y, z, ry, gold) => {
@@ -1277,7 +1284,7 @@ function buildReveal(win, close) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const caps = [[0, 'Walking the aisles'], [4.5, 'Everyone\'s picks, pulled from the shelf'], [11, 'Crossing to the main aisle'], [15, 'Down the main aisle'], [21, win.length ? 'And the pick is...' : 'The closest calls'], [REV_END - 2, '']];
   const look = new T.Vector3(), tgt = new T.Vector3(0, 1.7, ZB), fwd = new T.Vector3();
-  const r = { renderer, scene, cam, t: 0, ended: false, paused: false, dead: false };
+  const r = { cache, renderer, scene, cam, t: 0, ended: false, paused: false, dead: false };
   const cap = $('revCap'), endEl = $('revEnd'), skip = $('revSkip');
   endEl.innerHTML = (win.length ? `<h3>${win.length > 1 ? 'Tonight\'s picks' : 'Tonight\'s pick'}</h3><b>${win.map(m => esc(m.title)).join(' · ')}</b>${matches.length > 3 ? ` <span class="sub">+${matches.length - 3} more</span>` : ''}` : '<h3>No full match</h3>')
     + (close.length ? `<div class="sub">Close calls: ${close.map(c => `${esc(c.m.title)} (${c.n} of ${c.of})`).join(', ')}</div>` : '');
