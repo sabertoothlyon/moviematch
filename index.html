@@ -159,6 +159,7 @@ input[type=range],input[type=checkbox]{accent-color:#fff}
 @media (prefers-reduced-motion:reduce){.hero-bg{animation:none}}
 .hero::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,#0b0b0d 2%,#0b0b0d66 45%,transparent 78%),linear-gradient(90deg,#0b0b0dcc,transparent 62%)}
 .hero-body{position:relative;z-index:1;padding:28px 26px;max-width:640px}
+.hero-tag{font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#d1d1d6;margin-bottom:8px;min-height:15px}
 .hero h1{font-size:clamp(40px,7vw,76px);line-height:1;margin:0 0 8px}
 .hero .sub{font-size:clamp(15px,2vw,19px);color:#d1d1d6;margin:0 0 20px}
 .hero-btns{display:flex;gap:10px;flex-wrap:wrap}
@@ -202,6 +203,7 @@ input[type=range],input[type=checkbox]{accent-color:#fff}
   <section class="hero" id="hero">
     <div class="hero-bg" id="heroBg"></div>
     <div class="hero-body">
+      <div class="hero-tag" id="heroTag"></div>
       <h1>Movie Match</h1>
       <p class="sub">Build a deck. Everyone swipes. The first film everyone likes wins.</p>
       <div class="hero-btns">
@@ -397,8 +399,9 @@ document.querySelectorAll('#modeChips span').forEach(s => s.onclick = () => {
   document.querySelectorAll('#modeChips span').forEach(x => x.classList.toggle('on', x === s));
   $('svcWrap').style.display = mode === 'theater' ? 'none' : '';
   $('theaterNote').style.display = mode === 'theater' ? '' : 'none';
+  loadHero();
 });
-$('region').onchange = loadServices;
+$('region').onchange = () => { loadServices(); delete heroCache.theater; if (mode === 'theater') loadHero(); };
 $('rating').oninput = e => $('rv').textContent = e.target.value;
 $('key').value = localStorage.getItem('tmdbkey') || 'c729fdf1cdb1704662034d0ab1a3a749';
 $('screenOnly').checked = innerWidth >= 900;
@@ -446,15 +449,29 @@ renderSvc(); loadServices();
 /* hero banner: backdrop of a random trending film with a link to its trailer */
 const IMG_BG = innerWidth < 700 ? 'https://image.tmdb.org/t/p/w780' : 'https://image.tmdb.org/t/p/w1280';
 $('heroStart').onclick = () => $('modeChips').scrollIntoView({ behavior: 'smooth', block: 'start' });
+const heroCache = {};
 async function loadHero() {
   if (!$('key').value.trim()) return;
+  const m = mode;
   try {
-    const list = (await tm('/trending/movie/week')).results.filter(m => m.backdrop_path && !m.adult).slice(0, 10);
-    if (!list.length) return;
+    if (!heroCache[m]) {
+      const theater = m === 'theater';
+      const res = await tm(theater ? '/movie/now_playing' : '/trending/movie/week', theater ? { region: ($('region').value.trim() || 'US').toUpperCase() } : {});
+      heroCache[m] = res.results.filter(x => x.backdrop_path && !x.adult).slice(0, 10);
+    }
+    const list = heroCache[m];
+    if (!list.length || m !== mode) return;
     const pick = list[Math.random() * list.length | 0];
-    $('heroBg').style.backgroundImage = `url(${IMG_BG + pick.backdrop_path})`;
-    $('heroBg').classList.add('on'); $('hero').classList.add('has-bg');
+    const bg = $('heroBg');
+    $('heroTrailer').style.display = 'none';
+    bg.classList.remove('on');
+    await new Promise(r => setTimeout(r, bg.style.backgroundImage ? 450 : 0));
+    if (m !== mode) return;
+    bg.style.backgroundImage = `url(${IMG_BG + pick.backdrop_path})`;
+    bg.classList.add('on'); $('hero').classList.add('has-bg');
+    $('heroTag').textContent = m === 'theater' ? 'In theaters now' : 'Trending now';
     const d = await tm('/movie/' + pick.id, { append_to_response: 'videos' });
+    if (m !== mode) return;
     const vids = (d.videos?.results || []).filter(v => v.site === 'YouTube');
     const v = vids.find(v => v.type === 'Trailer' && v.official) || vids.find(v => v.type === 'Trailer') || vids.find(v => v.type === 'Teaser');
     if (v) { const a = $('heroTrailer'); a.href = 'https://www.youtube.com/watch?v=' + v.key; a.textContent = '▶ Trailer: ' + pick.title; a.style.display = ''; }
