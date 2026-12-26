@@ -225,7 +225,7 @@ input[type=range],input[type=checkbox]{accent-color:#fff}
   </section>
 
   <div class="chips" id="kindChips" style="margin-bottom:12px"><span class="on" data-k="movie">Movies</span><span data-k="tv">TV shows</span><span data-k="game">Games</span></div>
-  <div id="rawgBox" style="display:none;margin-bottom:12px"><label>RAWG API key for games (free at rawg.io/apidocs)</label><input id="rawgKey" placeholder="RAWG key" autocomplete="off"></div>
+  <div id="rawgBox" style="display:none;margin-bottom:12px"><label>RAWG API key for games (free at rawg.io/apidocs)</label><input id="rawgKey" placeholder="RAWG key" autocomplete="off" value="c4d4a26a75924670bc6fb8bfec2b022b"></div>
   <div class="chips" id="modeChips" style="margin-bottom:12px"><span class="on" data-m="stream">Streaming</span><span data-m="theater">In theaters</span><span data-m="library">My library</span></div>
   <div id="libBox" class="sec" style="display:none;margin-bottom:12px;padding:14px"><label>Apple TV library CSV (needs Title, Year, IMDb ID and Genres columns)</label><input type="file" id="atvFile" accept=".csv"><p id="atvInfo" class="sub" style="margin-top:8px">No library loaded.</p><p class="sub">The deck is a random sample of your library, filtered by the genre, age rating, score and year settings below. Films only. Shows are skipped. A match gets an Open in Apple TV button.</p></div>
 
@@ -1169,7 +1169,7 @@ async function startReveal() {
   let L;
   try { L = await loadThree(); } catch (e) { console.error(e); $('revCap').textContent = '3D engine failed to load'; setTimeout(closeReveal, 2500); return; }
   if (!box.classList.contains('on')) return;
-  try { rev = buildReveal(win, close, L); } catch (e) { console.error(e); $('revCap').textContent = '3D is not available on this device.'; setTimeout(closeReveal, 2500); }
+  try { const tv = deck.some(m => m.kind === 'tv'), hall = !tv && deck.some(m => m.theater); rev = (tv ? buildTV : hall ? buildHall : buildReveal)(win, close, L); } catch (e) { console.error(e); $('revCap').textContent = '3D is not available on this device.'; setTimeout(closeReveal, 2500); }
 }
 
 function closeReveal() {
@@ -1461,6 +1461,185 @@ function buildReveal(win, close, L) {
   r.raf = requestAnimationFrame(loop);
   return r;
 }
+/* ---------- shared kit for the TV and theater-hall reveals ---------- */
+function revKit(L) {
+  const T = L.T, host = $('reveal'), R = seeded(hashOf(deck.map(m => m.id).slice(0, 40).join(',')));
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const tex = (c, rx, ry) => { const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; if (rx) { t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(rx, ry); } return t; };
+  const std = o => new T.MeshStandardMaterial(o);
+  const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+  renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+  host.insertBefore(renderer.domElement, host.firstChild);
+  const scene = new T.Scene(), cam = new T.PerspectiveCamera(70, 1, .05, 80); cam.rotation.order = 'YXZ';
+  let composer = null;
+  try { const rt = new T.WebGLRenderTarget(2, 2, { type: T.HalfFloatType, samples: 4 }); composer = new L.EffectComposer(renderer, rt); composer.addPass(new L.RenderPass(scene, cam)); composer.addPass(new L.UnrealBloomPass(new T.Vector2(256, 256), .5, .4, 1.5)); composer.addPass(new L.OutputPass()); } catch (e) { composer = null; }
+  const unitBox = new T.BoxGeometry(1, 1, 1), unitPlane = new T.PlaneGeometry(1, 1);
+  const box = (w, h, d, mat, x, y, z) => { const m = new T.Mesh(unitBox, mat); m.scale.set(w, h, d); m.position.set(x, y, z); scene.add(m); return m; };
+  const plane = (w, h, mat, x, y, z, ry = 0, rx = 0) => { const m = new T.Mesh(unitPlane, mat); m.scale.set(w, h, 1); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); scene.add(m); return m; };
+  const noise = (size, base, jit) => { const c = mk(size, size), g = c.getContext('2d'); g.fillStyle = base; g.fillRect(0, 0, size, size); const im = g.getImageData(0, 0, size, size), d = im.data; for (let i = 0; i < d.length; i += 4) { const n = (R() - .5) * jit; d[i] += n; d[i + 1] += n; d[i + 2] += n; } g.putImageData(im, 0, 0); return [c, g]; };
+  const imgs = {}, waiting = {};
+  const loadImg = (m, cb) => {
+    if (imgs[m.id]) return cb(imgs[m.id]);
+    if (waiting[m.id]) return waiting[m.id].push(cb);
+    waiting[m.id] = [cb];
+    const srcs = [m.poster + '?cors=1', 'https://images.weserv.nl/?w=300&url=' + encodeURIComponent(m.poster.replace(/^https?:\/\//, ''))];
+    const go = i => { if (i >= srcs.length) return; const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => { imgs[m.id] = im; waiting[m.id].forEach(f => f(im)); }; im.onerror = () => go(i + 1); im.src = srcs[i]; };
+    go(0);
+  };
+  const cover = (g, im, x, y, w, h) => { const k = Math.max(w / im.width, h / im.height), sw = w / k, sh = h / k; g.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, x, y, w, h); };
+  const cache = {}, gold = std({ color: 0xd4a937, roughness: .3, metalness: .85 }), frameM = std({ color: 0x15110d, roughness: .6 });
+  const wallTex = m => cache[m.id] ??= (() => {
+    const c = mk(256, 384), g = c.getContext('2d'), h = hashOf(m.title), gr = g.createLinearGradient(0, 0, 0, 384);
+    gr.addColorStop(0, `hsl(${h % 360},50%,32%)`); gr.addColorStop(1, `hsl(${(h + 50) % 360},55%,12%)`); g.fillStyle = gr; g.fillRect(0, 0, 256, 384);
+    g.fillStyle = '#fff'; g.font = 'bold 30px sans-serif'; g.textAlign = 'center'; let line = '', y = 150;
+    m.title.split(' ').forEach(w => { if ((line + w).length > 12) { g.fillText(line.trim(), 128, y); y += 36; line = ''; } line += w + ' '; }); g.fillText(line.trim(), 128, y);
+    const t = tex(c); loadImg(m, im => { cover(g, im, 0, 0, 256, 384); t.needsUpdate = true; t.loaded = true; }); return t;
+  })();
+  const poster = (m, w, h, x, y, z, ry, isGold, glow = .1) => {
+    const g = new T.Group(), bd = isGold ? .09 : .04; g.add(new T.Mesh(new T.BoxGeometry(w + bd * 2, h + bd * 2, .06), isGold ? gold : frameM));
+    const t = wallTex(m), pl = new T.Mesh(new T.PlaneGeometry(w, h), std({ map: t, roughness: .5, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: glow })); pl.position.z = .031; g.add(pl);
+    g.position.set(x, y, z); g.rotation.y = ry; scene.add(g); return g;
+  };
+  const placard = (text, w, h, x, y, z, bg = '#1a1408', ry = 0) => {
+    const c = mk(512, Math.round(512 * h / w)), g = c.getContext('2d'); g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height); g.strokeStyle = '#e0b73a'; g.lineWidth = 6; g.strokeRect(5, 5, c.width - 10, c.height - 10);
+    g.fillStyle = '#f4e7c2'; g.textAlign = 'center'; g.textBaseline = 'middle'; const lines = text.split('\n'), fs = c.height / (lines.length + .8);
+    lines.forEach((l, i) => { g.font = `bold ${Math.min(fs * .8, 70)}px sans-serif`; g.fillText(l, c.width / 2, c.height * (i + .9) / (lines.length + .8), c.width - 30); });
+    return plane(w, h, new T.MeshBasicMaterial({ map: tex(c), toneMapped: false }), x, y, z, ry);
+  };
+  const glowSprite = (x, y, z, sx, sy, op) => {
+    const gc = mk(256, 256), gg = gc.getContext('2d'), rg = gg.createRadialGradient(128, 128, 0, 128, 128, 128); rg.addColorStop(0, 'rgba(255,214,120,.9)'); rg.addColorStop(1, 'rgba(255,214,120,0)'); gg.fillStyle = rg; gg.fillRect(0, 0, 256, 256);
+    const s = new T.Sprite(new T.SpriteMaterial({ map: tex(gc), blending: T.AdditiveBlending, depthWrite: false, opacity: op, fog: false })); s.scale.set(sx, sy, 1); s.position.set(x, y, z); scene.add(s);
+  };
+  return { T, host, R, mk, tex, std, renderer, scene, cam, composer, box, plane, noise, loadImg, cover, cache, wallTex, poster, placard, glowSprite };
+}
+
+/* runs the clock, captions, end card and render loop for a kit scene */
+function revRun(K, update, caps, win, close) {
+  const { renderer, scene, cam, composer, host } = K;
+  const r = { cache: K.cache, renderer, scene, cam, composer, t: 0, ended: false, paused: false, dead: false };
+  const cap = $('revCap'), endEl = $('revEnd'), skip = $('revSkip');
+  endEl.innerHTML = (win.length ? `<h3>${win.length > 1 ? 'Tonight\'s picks' : 'Tonight\'s pick'}</h3><b>${win.map(m => esc(m.title)).join(' · ')}</b>${matches.length > 3 ? ` <span class="sub">+${matches.length - 3} more</span>` : ''}` : '<h3>No full match</h3>')
+    + (close.length ? `<div class="sub">Close calls: ${close.map(c => `${esc(c.m.title)} (${c.n} of ${c.of})`).join(', ')}</div>` : '');
+  const frame = t => {
+    update(t);
+    let c = ''; caps.forEach(([ct, tx]) => { if (t >= ct) c = tx; }); if (cap.textContent !== c) cap.textContent = c; cap.classList.toggle('on', !!c);
+    const fin = t >= REV_END; if (fin !== r.ended) { r.ended = fin; endEl.classList.toggle('on', fin); skip.textContent = fin ? 'Replay' : 'Skip'; }
+    composer ? composer.render() : renderer.render(scene, cam);
+  };
+  const size = () => { const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight; renderer.setSize(w, h); if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); } cam.aspect = w / h; cam.updateProjectionMatrix(); };
+  r.onResize = () => { size(); frame(r.t); }; addEventListener('resize', r.onResize); size();
+  r.seek = t => { r.paused = true; r.t = t; frame(t); };
+  skip.textContent = 'Skip';
+  let last = performance.now();
+  const loop = now => { if (r.dead) return; const dt = Math.min(.05, (now - last) / 1000); last = now; if (!r.paused) r.t = Math.min(REV_END + 2, r.t + dt); frame(r.t); r.raf = requestAnimationFrame(loop); };
+  r.raf = requestAnimationFrame(loop);
+  return r;
+}
+
+/* ---------- TV shows: a television flipping channels, settling on the pick ---------- */
+function buildTV(win, close, L) {
+  const K = revKit(L), { T, R, mk, tex, std, scene, cam, box, plane, noise, loadImg, cover } = K;
+  scene.background = new T.Color(0x07070c); scene.fog = new T.Fog(0x0a0a12, 6, 22);
+  scene.add(new T.HemisphereLight(0x8fa0d8, 0x2a1f2e, 1.1));
+  const floorT = (() => { const [c, g] = noise(256, '#3b2a1e', 30); g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 2; for (let i = 0; i < 256; i += 32) { g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); } return tex(c, 6, 6); })();
+  const wallT = tex(noise(256, '#2b3045', 18)[0], 4, 2);
+  plane(14, 14, std({ map: floorT, roughness: .8 }), 0, 0, 3, 0, -Math.PI / 2);
+  plane(14, 4, std({ map: wallT, roughness: 1 }), 0, 2, -.6); plane(14, 4, std({ map: wallT, roughness: 1 }), -5, 2, 3, Math.PI / 2); plane(14, 4, std({ map: wallT, roughness: 1 }), 5, 2, 3, -Math.PI / 2);
+  plane(14, 14, std({ color: 0x15151d, roughness: 1 }), 0, 3.4, 3, 0, Math.PI / 2);
+  // stand, set, shelf, lamp, couch
+  const wood = std({ color: 0x4a3223, roughness: .6 }), dark = std({ color: 0x0c0c10, roughness: .35, metalness: .3 });
+  box(3.6, .5, .7, wood, 0, .25, .1); box(2.8, 1.62, .12, dark, 0, 1.56, .05); box(.5, .05, .3, dark, 0, .53, .05);
+  const led = new T.Mesh(new T.SphereGeometry(.015), new T.MeshBasicMaterial({ color: 0xff3030 })); led.position.set(1.2, .8, .125); scene.add(led);
+  box(.9, 1.5, .4, wood, -3.9, .75, -.35); for (let i = 0; i < 4; i++) for (let j = 0; j < 5; j++) box(.12 + R() * .1, .25 + R() * .1, .25, std({ color: new T.Color().setHSL(R(), .5, .4), roughness: .7 }), -4.2 + j * .15, .33 + i * .36, -.2);
+  { const s = new T.Mesh(new T.SphereGeometry(.2, 16, 12), new T.MeshBasicMaterial({ color: new T.Color(3, 2.2, 1.2), toneMapped: false })); s.position.set(3.7, 1.55, -.1); scene.add(s); box(.04, 1.4, .04, dark, 3.7, .7, -.1); const pl = new T.PointLight(0xffc680, 9, 9, 2); pl.position.set(3.7, 1.5, .2); scene.add(pl); }
+  const sofa = std({ color: 0x5a2a36, roughness: .95 }); box(3.2, .45, 1.1, sofa, 0, .22, 6); box(3.2, .6, .3, sofa, 0, .75, 6.45); box(.3, .6, 1.1, sofa, -1.6, .45, 6); box(.3, .6, 1.1, sofa, 1.6, .45, 6);
+  box(2, .35, .8, wood, 0, .17, 3.8);
+  // screen
+  const SW = 640, SH = 360, sc = mk(SW, SH), sg = sc.getContext('2d'), st = new T.CanvasTexture(sc); st.colorSpace = T.SRGBColorSpace;
+  const screen = new T.Mesh(new T.PlaneGeometry(2.56, 1.44), new T.MeshBasicMaterial({ map: st, toneMapped: false })); screen.position.set(0, 1.56, .115); scene.add(screen);
+  const tvLight = new T.PointLight(0x9ab8ff, 6, 12, 2); tvLight.position.set(0, 1.5, 1.6); scene.add(tvLight);
+  // channel schedule: flips slow down until the pick lands
+  const pick = win[0] || close[0] && close[0].m || deck[0], pickLabel = win.length ? 'TONIGHT\'S PICK' : 'CLOSEST CALL';
+  const pool = deck.filter(m => m.id !== pick.id).sort(() => R() - .5).slice(0, 28);
+  const sched = []; { let t = 1.4, k = 0; const TS = 18; while (t < TS - 1.8) { sched.push({ t, m: k % 9 === 8 ? null : pool[k % pool.length] || pick, ch: 2 + Math.floor(R() * 97) }); const x = (t - 1.4) / (TS - 3.2); t += .2 + 1.15 * x * x; k++; } sched.push({ t: TS - 1.2, m: pool[k % pool.length] || pick, ch: 2 + Math.floor(R() * 97) }); sched.push({ t: TS, m: pick, ch: 7, pick: true }); }
+  sched.forEach(s => s.m && loadImg(s.m, () => { }));
+  const bars = ['#c0c0c0', '#c0c000', '#00c0c0', '#00c000', '#c000c0', '#c00000', '#0000c0'];
+  const card = (g, s, t) => {
+    const m = s.m;
+    if (!m) { bars.forEach((c, i) => { g.fillStyle = c; g.fillRect(i * SW / 7, 0, SW / 7 + 1, SH * .75); }); g.fillStyle = '#111'; g.fillRect(0, SH * .75, SW, SH * .25); g.fillStyle = '#fff'; g.font = 'bold 22px monospace'; g.textAlign = 'center'; g.fillText('NO SIGNAL', SW / 2, SH * .9); return; }
+    const im = imgs_of(m), h = hashOf(m.title);
+    const bg = g.createLinearGradient(0, 0, SW, SH); bg.addColorStop(0, `hsl(${h % 360},45%,22%)`); bg.addColorStop(1, `hsl(${(h + 60) % 360},50%,8%)`); g.fillStyle = bg; g.fillRect(0, 0, SW, SH);
+    if (im) { g.globalAlpha = .35; cover(g, im, 0, 0, SW, SH); g.globalAlpha = 1; g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, 0, SW, SH); g.drawImage(im, 0, 0, im.width, im.height, 56, 32, 205, 296); }
+    else { g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(56, 32, 205, 296); }
+    g.fillStyle = '#fff'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    let fs = s.pick ? 46 : 38, lines; do { g.font = `bold ${fs}px sans-serif`; lines = []; let ln = ''; for (const w of m.title.split(' ')) { const n = ln ? ln + ' ' + w : w; if (ln && g.measureText(n).width > 320) { lines.push(ln); ln = w; } else ln = n; } lines.push(ln); fs -= 2; } while (lines.length > 3 && fs > 16);
+    lines.forEach((l, i) => g.fillText(l, 295, 130 + i * (fs + 12)));
+    g.font = '22px sans-serif'; g.fillStyle = '#cfd3e6'; g.fillText([m.year, m.extra, m.cert, m.rating ? '★ ' + m.rating : ''].filter(Boolean).join('   '), 295, 130 + lines.length * (fs + 12) + 14);
+    if (s.pick && t > s.t + .9) { g.fillStyle = 'rgba(224,183,58,.95)'; g.fillRect(0, SH - 62, SW, 40); g.fillStyle = '#1a1408'; g.font = 'bold 24px sans-serif'; g.textAlign = 'center'; g.fillText(pickLabel, SW / 2, SH - 34); }
+  };
+  const imgs_of = m => { let r = null; loadImg(m, im => r = im); return r; };
+  const staticNoise = g => { const im = g.createImageData(160, 90), d = im.data; for (let i = 0; i < d.length; i += 4) { const v = R() * 255; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; } const c = mk(160, 90); c.getContext('2d').putImageData(im, 0, 0); g.imageSmoothingEnabled = false; g.drawImage(c, 0, 0, SW, SH); g.imageSmoothingEnabled = true; };
+  const smoothS = smooth;
+  const update = t => {
+    let cur = null, ci = -1; sched.forEach((s, i) => { if (t >= s.t) { cur = s; ci = i; } });
+    sg.setTransform(1, 0, 0, 1, 0, 0);
+    if (t < .5) { sg.fillStyle = '#000'; sg.fillRect(0, 0, SW, SH); }
+    else if (!cur) staticNoise(sg);
+    else {
+      const since = t - cur.t, flick = since < .14 && !cur.pick || (cur.pick && since < .35);
+      if (flick) staticNoise(sg); else card(sg, cur, t);
+      if (!cur.pick) { sg.font = 'bold 30px monospace'; sg.textAlign = 'right'; sg.fillStyle = '#4dff6a'; sg.shadowColor = '#000'; sg.shadowBlur = 4; sg.fillText('CH ' + String(cur.ch).padStart(2, '0'), SW - 24, 46); sg.shadowBlur = 0; }
+    }
+    sg.fillStyle = 'rgba(0,0,0,.18)'; for (let y = 0; y < SH; y += 3) sg.fillRect(0, y, SW, 1);
+    st.needsUpdate = true;
+    tvLight.intensity = 5 + (cur && cur.pick ? 3 : Math.sin(t * 40) * 1.2);
+    const u = smoothS(0, 1, t / 22), z = 7.2 - 5.7 * u * u * (3 - 2 * u) * (t > 16 ? 1 : .9);
+    cam.position.set(Math.sin(t * .3) * .05 * (1 - u), 1.6 - .06 * u, Math.max(1.5, z)); cam.lookAt(0, 1.56, 0);
+  };
+  return revRun(K, update, [[0, 'Settling in for the night'], [2, 'Flipping channels...'], [12, 'Almost there...'], [17.5, win.length ? 'And the pick is...' : 'The closest call'], [REV_END - 2, '']], win, close);
+}
+
+/* ---------- theater: down a lobby hallway lined with big posters, ending at the winners ---------- */
+function buildHall(win, close, L) {
+  const K = revKit(L), { T, R, mk, tex, std, scene, cam, box, plane, noise, poster, placard, glowSprite } = K;
+  const HW = 2.6, ZS = 9, ZE = -20, LEN = ZS - ZE, ZM = (ZS + ZE) / 2, H = 3.4;
+  scene.background = new T.Color(0x0a0608); scene.fog = new T.Fog(0x120609, 8, 30);
+  scene.add(new T.HemisphereLight(0xffe2c0, 0x3a1620, 1.2)); scene.add(new T.AmbientLight(0xffd8b0, .25));
+  const carpet = (() => { const [c, g] = noise(512, '#3a0f18', 22); g.strokeStyle = '#c9a24b'; g.globalAlpha = .55; g.lineWidth = 3; for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { const x = i * 64 + 32, y = j * 64 + 32; g.beginPath(); g.moveTo(x, y - 20); g.lineTo(x + 14, y); g.lineTo(x, y + 20); g.lineTo(x - 14, y); g.closePath(); g.stroke(); } return tex(c, 2, 12); })();
+  const wallM = std({ map: tex(noise(256, '#5c1620', 16)[0], 3, 4), roughness: .9 }), trim = std({ color: 0xc9a24b, roughness: .35, metalness: .8 });
+  plane(HW * 2, LEN, std({ map: carpet, roughness: 1 }), 0, 0, ZM, 0, -Math.PI / 2);
+  plane(HW * 2, LEN, std({ color: 0x1a0d10, roughness: 1 }), 0, H, ZM, 0, Math.PI / 2);
+  plane(LEN, H, wallM, -HW, H / 2, ZM, Math.PI / 2); plane(LEN, H, wallM, HW, H / 2, ZM, -Math.PI / 2); plane(HW * 2, H, wallM, 0, H / 2, ZE); plane(HW * 2, H, wallM, 0, H / 2, ZS + .01, Math.PI);
+  for (const s of [-1, 1]) { box(.05, .08, LEN, trim, s * (HW - .03), 3.05, ZM); box(.05, .1, LEN, trim, s * (HW - .03), .1, ZM); }
+  const bulb = new T.MeshBasicMaterial({ color: new T.Color(2.2, 1.7, .8), toneMapped: false });
+  for (let z = ZS - 1; z > ZE + .5; z -= 1.2) for (const s of [-1, 1]) { const b = new T.Mesh(new T.SphereGeometry(.035, 8, 6), bulb); b.position.set(s * (HW - .07), 3.05, z); scene.add(b); }
+  for (let z = ZS - 1.5; z > ZE + 1; z -= 3) box(1.2, .03, .5, new T.MeshBasicMaterial({ color: new T.Color(1.6, 1.4, 1.1), toneMapped: false }), 0, H - .02, z);
+  // marquee at the entrance
+  placard('NOW SHOWING', 3.2, .5, 0, 3.0, ZS - .05, '#1a0608', Math.PI);
+  // wall slots: [z], same on both sides. last stretch is reserved for the close calls
+  const zs = []; for (let z = ZS - 3; z > ZE + 4.5; z -= 3.1) zs.push(z);
+  const used = new Set([...win, ...close.map(c => c.m)].map(m => m.id)), pool = deck.filter(m => !used.has(m.id)), dp = pool.length ? pool : deck; let di = 0;
+  const closeSlots = []; if (close.length) { const n = Math.min(3, Math.ceil(close.length / 2)); for (let i = 0; i < n; i++) closeSlots.push(zs.pop()); closeSlots.reverse(); }
+  zs.forEach(z => [-1, 1].forEach(s => { const m = dp[di++ % dp.length]; poster(m, 1.5, 2.25, s * (HW - .05), 1.75, z, -s * Math.PI / 2, false, .22); box(.5, .05, .12, new T.MeshBasicMaterial({ color: new T.Color(1.8, 1.5, .9), toneMapped: false }), s * (HW - .07), 3.0, z); }));
+  close.forEach((c, i) => { const s = i % 2 ? 1 : -1, z = closeSlots[Math.floor(i / 2)]; if (z == null) return; poster(c.m, 1.1, 1.65, s * (HW - .05), 1.75, z, -s * Math.PI / 2, false, .22); placard(`${c.n} of ${c.of}\n${c.who.join(', ')}`, 1.2, .5, s * (HW - .06), .6, z, '#16110d', -s * Math.PI / 2); });
+  if (close.length) closeSlots.forEach(z => [-1, 1].forEach(s => 0)), placard('CLOSE CALLS', 1.6, .3, -HW + .06, 2.95, closeSlots[0], '#16110d', Math.PI / 2), close.length > 1 && placard('CLOSE CALLS', 1.6, .3, HW - .06, 2.95, closeSlots[0], '#16110d', -Math.PI / 2);
+  // end wall: curtains + winners
+  for (const s of [-1, 1]) box(.6, H, .35, std({ color: 0x6b1420, roughness: 1 }), s * (HW - .3), H / 2, ZE + .25);
+  const n = win.length, wx = n === 1 ? [0] : n === 2 ? [-.85, .85] : [-1.4, 0, 1.4], ww = n === 1 ? 1.7 : n === 2 ? 1.3 : 1.1;
+  win.forEach((m, i) => { poster(m, ww, ww * 1.5, wx[i], 1.8, ZE + .05, 0, true, .1); placard(`${m.title}\n${m.year || ''}  ${m.rating ? '★ ' + m.rating : ''}`, ww + .2, .46, wx[i], .45, ZE + .05); });
+  if (n) { placard(n > 1 ? 'TONIGHT\'S PICKS' : 'TONIGHT\'S PICK', 3, .36, 0, 3.05, ZE + .05); glowSprite(0, 1.8, ZE + .03, 7, 4.2, .1); const sp = new T.SpotLight(0xfff0d0, 55, 18, .6, .5, 1.6); sp.position.set(0, 3.2, ZE + 7); sp.target.position.set(0, 1.6, ZE); scene.add(sp, sp.target); }
+  // dust
+  { const nn = 400, pos = new Float32Array(nn * 3); for (let i = 0; i < nn; i++) pos.set([(R() - .5) * HW * 2, .3 + R() * 3, ZE + R() * LEN], i * 3); const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(pos, 3)); const p = new T.Points(g, new T.PointsMaterial({ color: 0xfff0c0, size: .02, transparent: true, opacity: .4, depthWrite: false })); p.frustumCulled = false; scene.add(p); }
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches, END = ZE + 5.6;
+  const update = t => {
+    const u = smooth(0, 1, t / REV_TRAVEL), z = ZS - 1.2 + (END - (ZS - 1.2)) * u;
+    cam.position.set(still ? 0 : Math.sin(t * .35) * .18, 1.65 + (still ? 0 : Math.sin(t * 5.2) * .02 * (1 - u)), z);
+    cam.lookAt(still ? 0 : Math.sin(t * .5 + 1) * .8 * (1 - smooth(.6, 1, u)), 1.7, ZE);
+  };
+  return revRun(K, update, [[0, 'Welcome to the theater'], [4, 'Now showing'], [11, 'Tonight\'s picks, up on the walls'], [19, win.length ? 'And the pick is...' : 'The closest calls'], [REV_END - 2, '']], win, close);
+}
+
 $('revClose').onclick = closeReveal;
 $('revSkip').onclick = () => { if (!rev || rev.stub) return; rev.paused = false; rev.t = rev.ended ? 0 : REV_END; };
 addEventListener('keydown', e => {
