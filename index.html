@@ -224,9 +224,9 @@ input[type=range],input[type=checkbox]{accent-color:#fff}
     </div>
   </section>
 
-  <div class="chips" id="kindChips" style="margin-bottom:12px"><span class="on" data-k="movie">Movies</span><span data-k="tv">TV shows</span><span data-k="game">Games</span></div>
+  <div class="chips" id="kindChips" style="margin-bottom:12px"><span class="on" data-k="movie">Movies</span><span data-k="tv">TV shows</span><span data-k="game" style="display:none">Games</span></div>
   <div id="rawgBox" style="display:none;margin-bottom:12px"><label>RAWG API key for games (free at rawg.io/apidocs)</label><input id="rawgKey" placeholder="RAWG key" autocomplete="off" value="c4d4a26a75924670bc6fb8bfec2b022b"></div>
-  <div class="chips" id="modeChips" style="margin-bottom:12px"><span class="on" data-m="stream">Streaming</span><span data-m="theater">In theaters</span><span data-m="library">My library</span></div>
+  <div class="chips" id="modeChips" style="margin-bottom:12px"><span class="on" data-m="stream">Streaming</span><span data-m="theater">In theaters</span><span data-m="library" style="display:none">My library</span></div>
   <div id="libBox" class="sec" style="display:none;margin-bottom:12px;padding:14px"><label>Apple TV library CSV (needs Title, Year, IMDb ID and Genres columns)</label><input type="file" id="atvFile" accept=".csv"><p id="atvInfo" class="sub" style="margin-top:8px">No library loaded.</p><p class="sub">The deck is a random sample of your library, filtered by the genre, age rating, score and year settings below. Films only. Shows are skipped. A match gets an Open in Apple TV button.</p></div>
 
   <div class="grid">
