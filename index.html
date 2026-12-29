@@ -50,7 +50,7 @@ button.primary:disabled{opacity:.4}
 #stack{position:relative;flex:1;min-height:0}
 .card{position:absolute;inset:0;border-radius:20px;overflow:hidden;background:var(--card);box-shadow:0 10px 30px #0008;touch-action:none;transition:transform .25s ease;will-change:transform;user-select:none}
 .card.back{transform:scale(.95);filter:brightness(.7)}
-.poster{position:absolute;inset:0;background:center/cover no-repeat}
+.poster{position:absolute;inset:0;background:linear-gradient(160deg,#2b2440,#14101f) center/cover no-repeat}
 .card .info{position:absolute;left:0;right:0;bottom:0;padding:70px 18px 16px;background:linear-gradient(transparent,#000e 55%)}
 .card h2{margin:0 0 4px;font-size:24px}
 .card .meta{color:#ddd;font-size:14px;margin-bottom:6px}
@@ -90,7 +90,7 @@ button.primary:disabled{opacity:.4}
 .pl{margin:12px 0;font-size:16px}.pl span{float:right;color:var(--mute)}
 .bar{height:6px;background:#2c313b;border-radius:4px;margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
 #dmain{min-height:0;display:flex;gap:32px;align-items:center}
-.dposter{height:calc(100vh - 230px);aspect-ratio:2/3;border-radius:16px;background:center/cover no-repeat;flex:0 0 auto}
+.dposter{height:calc(100vh - 230px);aspect-ratio:2/3;border-radius:16px;background:linear-gradient(160deg,#2b2440,#14101f) center/cover no-repeat;flex:0 0 auto}
 .dinfo{flex:1;min-width:0}
 .dinfo .tag{color:var(--yes);font-weight:800;letter-spacing:.1em;font-size:clamp(14px,1.6vw,24px)}
 .dinfo h1{font-size:clamp(28px,4.2vw,68px);margin:6px 0}
@@ -359,6 +359,11 @@ input[type=range],input[type=checkbox]{accent-color:#fff}
 <script>
 const IMG = 'https://image.tmdb.org/t/p/w500';
 const IMG92 = 'https://image.tmdb.org/t/p/w92';
+/* poster parity: hi-res for big-screen moments, preload ahead, graceful broken art */
+const hiPoster = u => u ? u.replace('/t/p/w500/', '/t/p/w780/') : u;
+const _preloaded = new Set();
+function preloadPosters(list){ for (const m of list || []) { if (m && m.poster && !_preloaded.has(m.poster)) { _preloaded.add(m.poster); const im = new Image(); im.src = m.poster; } } }
+document.addEventListener('error', e => { const t = e.target; if (t && t.tagName === 'IMG' && t.src && !t.dataset.fbk) { t.dataset.fbk = 1; t.style.background = 'linear-gradient(160deg,#2b2440,#14101f)'; t.removeAttribute('src'); t.alt = t.alt || 'Poster unavailable'; } }, true);
 const API = 'https://api.themoviedb.org/3';
 const SERVICES = [[8,'Netflix'],[9,'Prime Video'],[337,'Disney+'],[1899,'Max'],[15,'Hulu'],[350,'Apple TV+'],[531,'Paramount+'],[386,'Peacock']];
 const GENRES = [[28,'Action'],[12,'Adventure'],[16,'Animation'],[35,'Comedy'],[80,'Crime'],[99,'Documentary'],[18,'Drama'],[10751,'Family'],[14,'Fantasy'],[36,'History'],[27,'Horror'],[10402,'Music'],[9648,'Mystery'],[10749,'Romance'],[878,'Sci-Fi'],[53,'Thriller'],[10752,'War'],[37,'Western']];
@@ -1046,6 +1051,7 @@ function renderStack() {
   busy = false;
   const st = $('stack'); st.innerHTML = '';
   if (idx >= deck.length) { st.innerHTML = '<div class="empty">Deck exhausted. Hit undo or reload with new filters.</div>'; return; }
+  preloadPosters(deck.slice(idx, idx + 4));
   if (deck[idx + 1]) st.appendChild(cardEl(deck[idx + 1], false));
   const top = cardEl(deck[idx], true);
   st.appendChild(top); attach(top);
@@ -1111,7 +1117,7 @@ function onMatch(m) {
   $('mbtn').textContent = '♥ ' + matches.length;
   if (isHost) { dview = 'match'; renderDisplay(); }
   if (isHost && !hostPlays) { if (autoReveal && !rev && matches.length === 1) startReveal(); return; }
-  $('overlay').innerHTML = `<div class="box"><h3>It's a match</h3><img class="bp" src="${esc(m.poster)}"><h2>${esc(m.title)}</h2>
+  $('overlay').innerHTML = `<div class="box"><h3>It's a match</h3><img class="bp" alt="${esc(m.title)} poster" src="${esc(hiPoster(m.poster))}"><h2>${esc(m.title)}</h2>
     <p class="sub">${esc(meta(m))}</p><div class="links">${provHtml(m)}${extraLinks(m)}</div>${theatersHtml(m)}
     <button class="primary" id="keep">Keep swiping</button></div>`;
   $('overlay').classList.add('on');
@@ -1154,6 +1160,7 @@ function wandSyncPosters(){
   const want=pool.map(m=>m.poster);
   if(cur.join('|')===want.join('|'))return;
   scr.querySelectorAll('.wp').forEach(e=>e.remove());
+  preloadPosters(pool);
   pool.forEach((m,i)=>{const d=document.createElement('div');d.className='wp'+(i===0?' on':'');d.dataset.src=m.poster;d.dataset.title=m.title;d.style.backgroundImage=`url(${m.poster})`;scr.insertBefore(d,$('wandMarq'))});
   wand.pi=0;
 }
@@ -1201,7 +1208,7 @@ function wandLand(title){
   $('wandCap').textContent=title||'Tonight\u2019s pick';
   const scr=$('wandScr'),win=matches[0]||(runnerUps()[0]&&runnerUps()[0].m);
   if(win&&win.poster){scr.querySelectorAll('.wp').forEach(e=>e.remove());
-    const d=document.createElement('div');d.className='wp on';d.style.backgroundImage=`url(${win.poster})`;scr.insertBefore(d,$('wandMarq'));}
+    const d=document.createElement('div');d.className='wp on';d.style.backgroundImage=`url(${hiPoster(win.poster)})`;scr.insertBefore(d,$('wandMarq'));}
   setTimeout(()=>{wandStop()},3400); // hand off to 3D reveal / match display
 }
 function wandStop(){
@@ -1222,11 +1229,11 @@ function renderDisplay() {
   }
   if(wand.on&&!wand.landed)wandLand('Match found');
   const m = matches[focus] || matches[0];
-  main.innerHTML = `<div class="dposter" style="background-image:url(${esc(m.poster)})"></div>
+  main.innerHTML = `<div class="dposter" style="background-image:url(${esc(hiPoster(m.poster))})"></div>
     <div class="dinfo"><div class="tag">MATCH ${matches.length - focus} OF ${matches.length}</div><h1>${esc(m.title)}</h1>
     <div class="meta">${esc(meta(m))}</div><p>${esc(m.overview)}</p>
     <div class="links">${provHtml(m)}${trailerUrl(m) ? `<div><div class="dqr2">${qrSvg(trailerUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for trailer</div></div>` : ''}<div><div class="dqr2">${qrSvg(lbUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for ${m.urlLabel || 'Letterboxd'}</div></div>${m.theater ? `<div><div class="dqr2">${qrSvg(showUrl(m), 4)}</div><div class="sub" style="margin:4px 0 0">Scan for showtimes</div></div>` : ''}</div>${nearHtml(m)}</div>`;
-  $('dstrip').innerHTML = matches.map((x, i) => `<img data-i="${i}" class="${i === focus ? 'cur' : ''}" src="${esc(x.poster)}">`).join('');
+  $('dstrip').innerHTML = matches.map((x, i) => `<img data-i="${i}" alt="${esc(x.title)} poster" class="${i === focus ? 'cur' : ''}" src="${esc(x.poster)}">`).join('');
   $('dstrip').querySelectorAll('img').forEach(im => im.onclick = () => { focus = +im.dataset.i; renderDisplay(); });
 }
 $('sbtn').onclick = () => { show('display'); renderDisplay(); };
