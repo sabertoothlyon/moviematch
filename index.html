@@ -196,6 +196,22 @@ input[type=range],input[type=checkbox]{accent-color:#fff}
   .card.back{display:none}
   .btns{gap:34px}
 }
+
+/* wandering projector: shared screen drifts around the store walls while choosing, lands on the back wall for the reveal */
+#wand{position:fixed;inset:0;z-index:40;pointer-events:none;display:none;overflow:hidden;background:radial-gradient(120% 90% at 50% 40%,transparent 40%,#000a)}
+#wand.on{display:block}
+#wandCone{position:absolute;left:50%;bottom:-6vh;width:130vmax;height:60vh;transform:translateX(-50%);background:conic-gradient(from 180deg at 50% 100%,transparent 42%,#ffe9b81f 50%,transparent 58%);filter:blur(6px)}
+#wandScr{position:absolute;width:min(34vw,430px);aspect-ratio:16/10;left:0;top:0;transform-origin:center;background:#111;border-radius:6px;box-shadow:0 0 90px #ffe9b855,0 30px 80px #000c;overflow:hidden;will-change:transform}
+#wandScr .wp{position:absolute;inset:0;background:center/cover no-repeat;opacity:0;transition:opacity .5s}
+#wandScr .wp.on{opacity:.92}
+#wandScr::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,#fff1 0 1px,transparent 1px 3px),radial-gradient(90% 90% at 50% 50%,transparent 55%,#0007);mix-blend-mode:overlay}
+#wandCap{position:absolute;left:0;right:0;bottom:7%;text-align:center;font-weight:700;letter-spacing:.14em;text-transform:uppercase;font-size:clamp(11px,1.3vw,16px);color:#ffe9b8;text-shadow:0 2px 12px #000}
+#wand.landed #wandScr{box-shadow:0 0 140px #ffd60a88,0 40px 100px #000d}
+#wandMarq{position:absolute;inset:8px;z-index:3;border-radius:12px;border:4px dotted #ffd60a;opacity:0;transition:opacity .6s;animation:marq 1s steps(2) infinite}
+#wand.landed #wandMarq{opacity:1}
+@keyframes marq{50%{border-color:#fff3c4}}
+#wandDust{position:absolute;inset:0}
+@media (prefers-reduced-motion:reduce){#wandMarq{animation:none}}
 #reveal{position:fixed;inset:0;z-index:60;background:#000;display:none}
 #reveal.on{display:block}
 #reveal canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
@@ -334,6 +350,7 @@ input[type=range],input[type=checkbox]{accent-color:#fff}
   <div id="dstrip" class="dstrip"></div>
 </div>
 
+<div id="wand"><canvas id="wandDust"></canvas><div id="wandCone"></div><div id="wandScr"><div id="wandMarq"></div><div id="wandCap">Now choosing…</div></div></div>
 <div id="reveal"><div class="rev-top"><div class="grp"><button id="revSkip" class="chip">Skip</button><button id="revClose" class="chip">Close</button></div></div><div id="revCap"></div><div id="revEnd"></div></div>
 
 <div id="net">Connection lost. Reconnecting...</div>
@@ -926,7 +943,7 @@ function checkDone() {
   const list = runnerUps(), title = 'No full match. Closest picks';
   conns.forEach(c => c.open && c.send({ t: 'runners', list, title }));
   if (hostPlays) showRunners(list, title);
-  dview = 'runners'; renderDisplay();
+  dview = 'runners'; renderDisplay(); if(wand.on&&!wand.landed)wandLand('Closest picks');
   if (!hostPlays && autoReveal && !rev) startReveal();
 }
 
@@ -1118,6 +1135,80 @@ function renderRoster() {
   $('roster').innerHTML = html || '<p class="sub">No players yet</p>';
 }
 
+
+/* ---------- wandering projector (shared screen) ----------
+   While people choose, the projection drifts around the store walls: contender
+   posters flicker, slight keystone/flicker, dust in the cone. On a match (or
+   everyone done) it glides to center-frame on the back wall, marquee lit,
+   then hands off to the existing 3D reveal / match display. Sync untouched. */
+const wand={on:false,landed:false,x:.5,y:.42,tx:.5,ty:.42,t:0,raf:0,pi:0,lastSwap:0,holdUntil:0};
+const wandReduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function wandPosters(){
+  const liked=runnerUps().map(r=>r.m);
+  const pool=(liked.length?liked:deck).slice(0,10);
+  return pool.filter(m=>m&&m.poster);
+}
+function wandSyncPosters(){
+  const scr=$('wandScr'),pool=wandPosters();if(!pool.length)return;
+  const cur=[...scr.querySelectorAll('.wp')].map(e=>e.dataset.src);
+  const want=pool.map(m=>m.poster);
+  if(cur.join('|')===want.join('|'))return;
+  scr.querySelectorAll('.wp').forEach(e=>e.remove());
+  pool.forEach((m,i)=>{const d=document.createElement('div');d.className='wp'+(i===0?' on':'');d.dataset.src=m.poster;d.dataset.title=m.title;d.style.backgroundImage=`url(${m.poster})`;scr.insertBefore(d,$('wandMarq'))});
+  wand.pi=0;
+}
+function wandStart(){
+  if(wand.on||wand.landed)return;
+  if(!$('display').classList.contains('active'))return;
+  wand.on=true;$('wand').classList.add('on');wandSyncPosters();
+  // keep the projector awake while the room chooses (best-effort)
+  try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}
+  const dust=$('wandDust'),dc=dust.getContext('2d');
+  const motes=Array.from({length:70},()=>({x:Math.random(),y:Math.random(),r:Math.random()*1.8+.4,s:Math.random()*.0006+.0002,o:Math.random()*.5+.15}));
+  let prev=performance.now();
+  const step=now=>{
+    if(!wand.on)return;
+    const dt=Math.min(50,now-prev);prev=now;wand.t+=dt;
+    if(!wand.landed&&now>wand.holdUntil){ // pick a new wall spot to wander to
+      wand.tx=.18+Math.random()*.64;wand.ty=.2+Math.random()*.45;wand.holdUntil=now+2600+Math.random()*2600;
+    }
+    const k=wand.landed?1-Math.exp(-dt/420):1-Math.exp(-dt/1400);
+    wand.x+=(wand.tx-wand.x)*k;wand.y+=(wand.ty-wand.y)*k;
+    const W=innerWidth,H=innerHeight,scr=$('wandScr');
+    const sw=scr.offsetWidth,sh=scr.offsetHeight;
+    const scale=wand.landed?Math.min(2.1,(W*.72)/sw,(H*.72)/sh):1;
+    const keystone=wandReduced?0:(wand.x-.5)*-14; // rotateY by wall position
+    const tilt=wandReduced?0:Math.sin(wand.t/2400)*1.1;
+    const flick=wandReduced?1:.965+Math.random()*.035;
+    scr.style.transform=`translate(${wand.x*W-sw/2}px,${wand.y*H-sh/2}px) perspective(1100px) rotateY(${keystone}deg) rotate(${tilt}deg) scale(${scale})`;
+    scr.style.opacity=flick;
+    if(now-wand.lastSwap>2400){ // flicker through contenders
+      wand.lastSwap=now;wandSyncPosters();
+      const els=[...scr.querySelectorAll('.wp')];
+      if(els.length>1&&!wand.landed){els[wand.pi%els.length].classList.remove('on');wand.pi++;const el=els[wand.pi%els.length];el.classList.add('on');$('wandCap').textContent='Now choosing · '+el.dataset.title;}
+    }
+    dust.width=W;dust.height=H;dc.clearRect(0,0,W,H);
+    for(const m of motes){m.y-=m.s*dt;m.x+=Math.sin(wand.t/900+m.r*7)*.00012*dt;if(m.y<0){m.y=1;m.x=Math.random()}
+      dc.beginPath();dc.arc(m.x*W,m.y*H,m.r,0,7);dc.fillStyle=`rgba(255,233,184,${m.o*.5})`;dc.fill();}
+    wand.raf=requestAnimationFrame(step);
+  };
+  wand.raf=requestAnimationFrame(step);
+}
+function wandLand(title){
+  if(!wand.on){wandStart();if(!wand.on)return;}
+  wand.landed=true;wand.tx=.5;wand.ty=.46;
+  $('wand').classList.add('landed');
+  $('wandCap').textContent=title||'Tonight\u2019s pick';
+  const scr=$('wandScr'),win=matches[0]||(runnerUps()[0]&&runnerUps()[0].m);
+  if(win&&win.poster){scr.querySelectorAll('.wp').forEach(e=>e.remove());
+    const d=document.createElement('div');d.className='wp on';d.style.backgroundImage=`url(${win.poster})`;scr.insertBefore(d,$('wandMarq'));}
+  setTimeout(()=>{wandStop()},3400); // hand off to 3D reveal / match display
+}
+function wandStop(){
+  wand.on=false;wand.landed=false;cancelAnimationFrame(wand.raf);
+  $('wand').classList.remove('on','landed');
+}
+
 function renderDisplay() {
   renderRoster();
   $('dback').style.display = hostPlays ? '' : 'none';
@@ -1125,10 +1216,11 @@ function renderDisplay() {
   $('dview').textContent = dview === 'runners' ? 'Matches' : 'Runner-ups';
   if (dview === 'runners') { main.innerHTML = runnersHtml(); $('dstrip').innerHTML = ''; return; }
   if (!matches.length) {
-    main.innerHTML = `<div class="dwait"><h1>Waiting for the first match</h1><p>${deck.length} movies in the deck. Highlighted posters have been liked.</p>${wallHtml()}</div>`;
+    wandStart(); main.innerHTML = `<div class="dwait"><h1>Waiting for the first match</h1><p>${deck.length} movies in the deck. Highlighted posters have been liked.</p>${wallHtml()}</div>`;
     $('dstrip').innerHTML = '';
     return;
   }
+  if(wand.on&&!wand.landed)wandLand('Match found');
   const m = matches[focus] || matches[0];
   main.innerHTML = `<div class="dposter" style="background-image:url(${esc(m.poster)})"></div>
     <div class="dinfo"><div class="tag">MATCH ${matches.length - focus} OF ${matches.length}</div><h1>${esc(m.title)}</h1>
